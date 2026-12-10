@@ -24,6 +24,22 @@ const getTransaccionesCol = () => getTenantCollection('transacciones');
 const getContratosCol = () => getTenantCollection('contratos_recurrentes');
 const getCierresCol = () => getTenantCollection('cierres_caja');
 
+/**
+ * Verifica si una transacción pertenece al empleado según sus UIDs o nombre registrado.
+ */
+function matchesEmpleadoTransaction(data, allowedUids, nombreEmpleado = '') {
+    if (!allowedUids || allowedUids.length === 0) return true;
+    const matchCreadoPor = allowedUids.includes(data.creadoPor);
+    const matchEmpleadoId = !!(data.empleadoId && allowedUids.includes(data.empleadoId));
+    const matchAbogadoUid = !!(data.abogadoEncargadoUid && allowedUids.includes(data.abogadoEncargadoUid));
+    const targetName = (nombreEmpleado || '').trim().toLowerCase();
+    const txName = (data.creadoPorNombre || '').trim().toLowerCase();
+    const matchNombre =
+        (targetName && txName && targetName === txName) ||
+        allowedUids.some(u => typeof u === 'string' && u.trim().toLowerCase() === txName && txName !== '');
+    return matchCreadoPor || matchEmpleadoId || matchAbogadoUid || matchNombre;
+}
+
 export function subscribeToTransacciones(limiteOrCallback, callbackOpt) {
     let limite = 100;
     let callback;
@@ -40,7 +56,10 @@ export function subscribeToTransacciones(limiteOrCallback, callbackOpt) {
         snapshot.forEach((doc) => {
             transacciones.push({ id: doc.id, ...doc.data() });
         });
-        callback(transacciones);
+        if (callback) callback(transacciones);
+    }, (error) => {
+        console.warn("Error en subscribeToTransacciones:", error);
+        if (callback) callback([]);
     });
 }
 
@@ -67,7 +86,7 @@ export function subscribeToCierresCaja(callback) {
  * - Separa los ingresos reales de ventas (honorarios, trámites, servicios, alquileres)
  *   del Capital aportado por el Admin a los empleados.
  */
-export async function getTotales(filtroUid = null, soloAbiertas = true, fechaCorte = null) {
+export async function getTotales(filtroUid = null, soloAbiertas = true, fechaCorte = null, altUids = []) {
     try {
         const snapshot = await getDocs(getTransaccionesCol());
         let ingresos = 0;
@@ -76,6 +95,7 @@ export async function getTotales(filtroUid = null, soloAbiertas = true, fechaCor
         let egresos = 0;
         let totalOperaciones = 0;
         const fechaLimite = fechaCorte ? (fechaCorte instanceof Date ? fechaCorte : new Date(fechaCorte)) : null;
+        const allowedUids = filtroUid && filtroUid !== 'todos' ? [filtroUid, ...(Array.isArray(altUids) ? altUids : [])].filter(Boolean) : null;
 
         snapshot.forEach(docSnap => {
             const data = docSnap.data();
@@ -90,7 +110,7 @@ export async function getTotales(filtroUid = null, soloAbiertas = true, fechaCor
             if (soloAbiertas && data.cerrado === true) {
                 return;
             }
-            if (filtroUid && filtroUid !== 'todos' && data.creadoPor !== filtroUid) {
+            if (allowedUids && !matchesEmpleadoTransaction(data, allowedUids)) {
                 return;
             }
 
@@ -124,36 +144,95 @@ export async function getTotales(filtroUid = null, soloAbiertas = true, fechaCor
     }
 }
 
-export async function getTransaccionesPorRango(inicio, fin, filtroUid = null) {
-    let restricciones = [
-        where('fechaHora', '>=', inicio),
-        where('fechaHora', '<=', fin),
-        orderBy('fechaHora', 'asc')
-    ];
+export async function getTransaccionesPorRango(inicio, fin, filtroUid = null, altUids = []) {
+    const allowed = filtroUid && filtroUid !== 'todos' ? [filtroUid, ...(Array.isArray(altUids) ? altUids : [])].filter(Boolean) : null;
     
     try {
-        const q = query(getTransaccionesCol(), ...restricciones);
-        const snapshot = await getDocs(q);
-        const resultados = [];
-        snapshot.forEach(doc => {
-            const data = doc.data();
-            if (filtroUid && filtroUid !== 'todos' && data.creadoPor !== filtroUid) return;
-            resultados.push({ id: doc.id, ...data });
-        });
-        return resultados;
-    } catch (e) {
-        console.warn("Fallback local para getTransaccionesPorRango:", e);
         const snapshot = await getDocs(getTransaccionesCol());
         const resultados = [];
         snapshot.forEach(docSnap => {
             const data = docSnap.data();
-            const f = data.fechaHora?.toDate ? data.fechaHora.toDate() : new Date(data.fechaHora);
+            const f = data.fechaHora?.toDate ? data.fechaHora.toDate() : (data.fechaHora ? new Date(data.fechaHora) : new Date(0));
             if (f >= inicio && f <= fin) {
-                if (filtroUid && filtroUid !== 'todos' && data.creadoPor !== filtroUid) return;
-                resultados.push({ id: docSnap.id, ...data });
+                if (allowed && !matchesEmpleadoTransaction(data, allowed)) {
+                    return;
+                }
+                resultados.push({ id: docSnap.id, ...data, fechaParsed: f });
             }
         });
-        return resultados.sort((a,b) => (a.fechaHora || 0) - (b.fechaHora || 0));
+        return resultados.sort((a,b) => (a.fechaHora?.toMillis ? a.fechaHora.toMillis() : (a.fechaParsed || 0)) - (b.fechaHora?.toMillis ? b.fechaHora.toMillis() : (b.fechaParsed || 0)));
+    } catch (e) {
+        console.warn("Error en getTransaccionesPorRango:", e);
+        return [];
+    }
+}
+
+/**
+ * Obtiene el historial acumulado integral de un empleado (tanto abiertas como cerradas),
+ * con todos sus ingresos (incluyendo Capital) y egresos registrados.
+ */
+export async function getHistorialAcumuladoEmpleado(empleadoUid, altUids = [], nombreEmpleado = '') {
+    try {
+        const snapshot = await getDocs(getTransaccionesCol());
+        const allowed = [empleadoUid, ...(Array.isArray(altUids) ? altUids : []), nombreEmpleado].filter(Boolean);
+        
+        const transacciones = [];
+        let totalIngresos = 0;
+        let ingresosCapital = 0;
+        let ingresosHonorarios = 0;
+        let totalEgresos = 0;
+
+        snapshot.forEach(docSnap => {
+            const data = docSnap.data();
+            if (!matchesEmpleadoTransaction(data, allowed, nombreEmpleado)) {
+                return;
+            }
+
+            const monto = Number(data.monto) || 0;
+            const esCap = data.categoria === 'Capital' || data.esCapital === true;
+
+            if (data.tipo === 'Ingreso') {
+                totalIngresos += monto;
+                if (esCap) {
+                    ingresosCapital += monto;
+                } else {
+                    ingresosHonorarios += monto;
+                }
+            } else if (data.tipo === 'Egreso') {
+                totalEgresos += monto;
+            }
+
+            const f = data.fechaHora?.toDate ? data.fechaHora.toDate() : (data.fechaHora ? new Date(data.fechaHora) : new Date(0));
+            transacciones.push({
+                id: docSnap.id,
+                ...data,
+                fechaParsed: f
+            });
+        });
+
+        // Ordenar cronológicamente descendente
+        transacciones.sort((a, b) => b.fechaParsed - a.fechaParsed);
+
+        return {
+            transacciones,
+            totalIngresos,
+            ingresosCapital,
+            ingresosHonorarios,
+            totalEgresos,
+            balance: totalIngresos - totalEgresos,
+            totalOperaciones: transacciones.length
+        };
+    } catch (err) {
+        console.error("Error al obtener historial acumulado del empleado:", err);
+        return {
+            transacciones: [],
+            totalIngresos: 0,
+            ingresosCapital: 0,
+            ingresosHonorarios: 0,
+            totalEgresos: 0,
+            balance: 0,
+            totalOperaciones: 0
+        };
     }
 }
 
@@ -161,7 +240,7 @@ export async function getTransaccionesPorRango(inicio, fin, filtroUid = null) {
  * Obtiene todas las transacciones abiertas que aún no han sido liquidadas / cerradas,
  * opcionalmente filtradas hasta una fecha y hora de corte exacta.
  */
-export async function getTransaccionesAbiertas(empleados = [], fechaCorte = null) {
+export async function getTransaccionesAbiertas(empleados = [], fechaCorte = null, filtroEmpleadoUid = null) {
     const snapshot = await getDocs(getTransaccionesCol());
     const abiertas = [];
     let totalIngresos = 0;
@@ -171,6 +250,13 @@ export async function getTransaccionesAbiertas(empleados = [], fechaCorte = null
     const desglosePorEmpleadoMap = {};
     const desglosePorCategoriaMap = {};
     const fechaLimite = fechaCorte ? (fechaCorte instanceof Date ? fechaCorte : new Date(fechaCorte)) : null;
+    const empTarget = filtroEmpleadoUid && filtroEmpleadoUid !== 'todos'
+        ? empleados.find(e => e.authUid === filtroEmpleadoUid || e.id === filtroEmpleadoUid)
+        : null;
+    const targetNombreEmp = empTarget?.nombre || '';
+    const allowedUids = filtroEmpleadoUid && filtroEmpleadoUid !== 'todos'
+        ? [filtroEmpleadoUid, empTarget?.id, empTarget?.authUid, targetNombreEmp].filter(Boolean)
+        : null;
 
     snapshot.forEach(docSnap => {
         const data = docSnap.data();
@@ -178,6 +264,7 @@ export async function getTransaccionesAbiertas(empleados = [], fechaCorte = null
 
         const f = data.fechaHora?.toDate ? data.fechaHora.toDate() : (data.fechaHora ? new Date(data.fechaHora) : new Date(0));
         if (fechaLimite && f > fechaLimite) return; // Fuera del rango de corte seleccionado
+        if (allowedUids && !matchesEmpleadoTransaction(data, allowedUids, targetNombreEmp)) return; // Fuera del empleado seleccionado
 
         const t = { id: docSnap.id, ...data, fechaParsed: f };
         abiertas.push(t);
@@ -262,12 +349,22 @@ export async function ejecutarCierreDeCaja({
     adminEmail, 
     observaciones = '', 
     empleados = [],
-    fechaCorte = new Date()
+    fechaCorte = new Date(),
+    filtroEmpleadoUid = 'todos',
+    tipoCierre = 'GENERAL'
 }) {
     const dateCorte = fechaCorte instanceof Date ? fechaCorte : new Date(fechaCorte);
+    const isIndividual = tipoCierre === 'INDIVIDUAL' || (filtroEmpleadoUid && filtroEmpleadoUid !== 'todos');
+
+    const targetEmp = isIndividual
+        ? empleados.find(e => e.authUid === filtroEmpleadoUid || e.id === filtroEmpleadoUid)
+        : null;
+    const targetNombre = targetEmp
+        ? (targetEmp.nombre + (targetEmp.apellidos ? ` ${targetEmp.apellidos}` : ''))
+        : (adminNombre || 'Empleado');
 
     // 1. Obtener datos exactos de transacciones abiertas hasta la fecha/hora de corte
-    const balanceActual = await getTransaccionesAbiertas(empleados, dateCorte);
+    const balanceActual = await getTransaccionesAbiertas(empleados, dateCorte, isIndividual ? filtroEmpleadoUid : null);
     
     // Generar Folio formal de Cierre
     const snapCierres = await getDocs(getCierresCol());
@@ -275,13 +372,24 @@ export async function ejecutarCierreDeCaja({
     const year = dateCorte.getFullYear();
     const month = String(dateCorte.getMonth() + 1).padStart(2, '0');
     const day = String(dateCorte.getDate()).padStart(2, '0');
-    const folio = `CORTE-${year}${month}${day}-${String(numeroCierre).padStart(3, '0')}`;
+    const prefix = isIndividual ? 'CORTE-EMP' : 'CORTE-GRAL';
+    const folio = `${prefix}-${year}${month}${day}-${String(numeroCierre).padStart(3, '0')}`;
 
     // 2. Archivar casos/trámites finalizados a la fecha de corte
-    const casosArchivados = await archivarCasosFinalizadosPorFecha(dateCorte, folio);
+    const targetCasoUids = isIndividual
+        ? [targetEmp?.authUid, targetEmp?.id, filtroEmpleadoUid].filter(Boolean)
+        : null;
+    const casosArchivados = await archivarCasosFinalizadosPorFecha(
+        dateCorte, 
+        folio, 
+        targetCasoUids
+    );
 
     const nuevoCierreData = {
         folio,
+        tipoCierre: isIndividual ? 'INDIVIDUAL' : 'GENERAL',
+        empleadoObjetivoUid: isIndividual ? (targetEmp?.authUid || targetEmp?.id || filtroEmpleadoUid) : 'todos',
+        empleadoObjetivoNombre: isIndividual ? targetNombre : 'Todos los Empleados (General)',
         fechaHora: dateCorte,
         fechaCorte: dateCorte,
         cerradoPorUid: adminUid || 'admin',
@@ -297,7 +405,7 @@ export async function ejecutarCierreDeCaja({
         desglosePorCategoria: balanceActual.desglosePorCategoria,
         casosArchivadosCount: casosArchivados.length,
         casosArchivadosIds: casosArchivados.map(c => c.id),
-        observaciones: observaciones.trim() || 'Cierre de caja y arqueo general sin observaciones.',
+        observaciones: observaciones.trim() || (isIndividual ? `Cierre de caja individual de ${targetNombre} sin observaciones.` : 'Cierre de caja y arqueo general sin observaciones.'),
         transaccionesIds: balanceActual.transacciones.map(t => t.id),
         estado: 'LIQUIDADO_Y_CERRADO',
         createdAt: serverTimestamp()
@@ -307,25 +415,36 @@ export async function ejecutarCierreDeCaja({
     const cierreDocRef = await addDoc(getCierresCol(), nuevoCierreData);
     const cierreId = cierreDocRef.id;
 
-    // 4. Marcar todas las transacciones incluidas como cerradas en batches
+    // 4. Marcar todas las transacciones incluidas como cerradas en batches seguros (chunks de 400)
     if (balanceActual.transacciones.length > 0) {
-        const batch = writeBatch(db);
-        balanceActual.transacciones.forEach(tx => {
-            const txRef = getTenantDoc('transacciones', tx.id);
-            batch.update(txRef, {
-                cerrado: true,
-                cierreId: cierreId,
-                fechaCierre: dateCorte
+        const chunkSize = 400;
+        for (let i = 0; i < balanceActual.transacciones.length; i += chunkSize) {
+            const chunk = balanceActual.transacciones.slice(i, i + chunkSize);
+            const batch = writeBatch(db);
+            chunk.forEach(tx => {
+                const txRef = getTenantDoc('transacciones', tx.id);
+                batch.update(txRef, {
+                    cerrado: true,
+                    cierreId: cierreId,
+                    cierreFolio: folio,
+                    cierreTipo: isIndividual ? 'INDIVIDUAL' : 'GENERAL',
+                    fechaCierre: dateCorte
+                });
             });
-        });
-        await batch.commit();
+            await batch.commit();
+        }
     }
 
     // 5. Registrar en bitácora de auditoría
+    const tituloActividad = isIndividual ? `Cierre de Caja Individual (${targetNombre})` : 'Cierre de Caja General';
+    const detalleActividad = isIndividual
+        ? `Se ejecutó el Cierre de Caja ${folio} para ${targetNombre}. Recaudación: Bs. ${balanceActual.totalIngresos.toLocaleString('es-BO')}. Saldo liquidado a Bs. 0.00.`
+        : `Se ejecutó con éxito el Cierre de Caja General ${folio}. Recaudación total: Bs. ${balanceActual.totalIngresos.toLocaleString('es-BO')}. Cuentas de todos restablecidas a Bs. 0.00.`;
+
     await registrarActividad(
         'Finanzas',
-        'Cierre de Caja General',
-        `Se ejecutó con éxito el Cierre de Caja ${folio} a fecha ${dateCorte.toLocaleString('es-BO')}. Recaudación: Bs. ${balanceActual.totalIngresos.toLocaleString('es-BO')} (Ventas: Bs. ${balanceActual.ingresosVentas.toLocaleString('es-BO')}, Capital Admin: Bs. ${balanceActual.ingresosCapital.toLocaleString('es-BO')}). Trámites finalizados archivados: ${casosArchivados.length}. Cuentas restablecidas a Bs. 0.00.`,
+        tituloActividad,
+        detalleActividad,
         adminNombre || 'Administrador General'
     );
 

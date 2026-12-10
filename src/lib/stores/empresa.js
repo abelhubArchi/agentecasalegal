@@ -183,7 +183,13 @@ function createEmpresaStore() {
          */
         crearFirmaDuplicada: async (firmaData, adminData) => {
             const rawSlug = firmaData.slug || generarSlugFirma(firmaData.nombre);
-            const slug = rawSlug.trim().toLowerCase();
+            let slug = rawSlug.trim().toLowerCase();
+
+            // Validación estricta: Jamás permitir que un clon use el slug de Casa Legal o palabras reservadas
+            const RESERVED_SLUGS = ['casa-legal', 'casa_legal', 'default', 'master', 'sistema', 'dashboard', 'setup', 'presentacion', 'admin', 'auth'];
+            if (!slug || RESERVED_SLUGS.includes(slug)) {
+                throw new Error("El nombre o enlace seleccionado está reservado para Casa Legal Master. Por favor elige un nombre o slug diferente para la firma duplicada.");
+            }
 
             const cleanSlugId = slug.replace(/[^a-z0-9]/g, '');
             const technicalAuthEmail = `admin_${cleanSlugId}@firma.casalegal.system`;
@@ -271,9 +277,9 @@ function createEmpresaStore() {
                 const empSubRef = doc(db, 'firmas_duplicadas', slug, 'empleados', 'admin_principal');
                 await setDoc(empSubRef, adminDocData, { merge: true });
 
-                // También guardar en root empleados con empresaId para reconocimiento universal
-                const empRootRef = doc(db, 'empleados', `admin_${slug}`);
-                await setDoc(empRootRef, adminDocData, { merge: true });
+                // Aislamiento Multi-Tenant Estricto:
+                // NO se guarda en la colección raíz 'empleados' para evitar contaminación del sistema principal (Casa Legal)
+                // Cada firma clonada vive 100% aislada en 'firmas_duplicadas/{slug}/empleados'.
             } catch (empErr) {
                 console.warn("Error guardando admin de la firma:", empErr);
             }
@@ -293,6 +299,7 @@ function createEmpresaStore() {
 
         /**
          * Carga una firma específica por su slug (para /{slug})
+         * Solo devuelve los datos sin mutar el store global ni localStorage
          */
         cargarFirmaPorSlug: async (slug) => {
             if (!slug) return null;
@@ -303,11 +310,7 @@ function createEmpresaStore() {
                 if (snap.exists()) {
                     const data = snap.data();
                     const merged = { ...DEFAULT_EMPRESA, ...data, slug: cleanSlug };
-                    set(merged);
-                    if (typeof window !== 'undefined') {
-                        localStorage.setItem('configuracion_empresa', JSON.stringify(merged));
-                    }
-                    applyCssTheme(merged);
+                    // Retornar objeto puro sin alterar el estado reactivo global de Casa Legal
                     return merged;
                 }
             } catch (err) {

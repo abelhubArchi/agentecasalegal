@@ -12,15 +12,17 @@
         subscribeToCierresCaja,
         getTransaccionesAbiertas,
         ejecutarCierreDeCaja,
+        getHistorialAcumuladoEmpleado,
     } from "$lib/firebase/finanzas.js";
     import { subscribeToEmpleados } from "$lib/firebase/empleados.js";
     import { addEvento } from "$lib/firebase/agenda.js";
     import { authStore } from "$lib/stores/auth.js";
     import { modoCelular } from "$lib/stores/ui.js";
     import { empresaStore } from "$lib/stores/empresa.js";
-    import { generarPdfCierreCaja } from "$lib/pdf/generador.js";
+    import { generarPdfCierreCaja, generarActaHistorialEmpleado } from "$lib/pdf/generador.js";
     import { db } from "$lib/firebase/client.js";
     import { collection, getDocs } from "firebase/firestore";
+    import { getTenantCollection } from "$lib/firebase/tenant.js";
     import { notificarNuevoIngresoFinanciero, abrirEnGmail } from "$lib/services/notificaciones.js";
     import jsPDF from "jspdf";
     import autoTable from "jspdf-autotable";
@@ -30,7 +32,7 @@
     let empleados = $state([]);
     let cierres = $state([]);
     let loading = $state(true);
-    let limiteTransacciones = $state(100);
+    let limiteTransacciones = $state(150);
     let unsubscribeT = null;
     let unsubscribeC = null;
     let unsubscribeE = null;
@@ -43,22 +45,80 @@
     let isAdministrador = $derived(
         $authStore.profile?.nivelAcceso === "admin" ||
             $authStore.profile?.role === "admin" ||
-            !currentEmpleado ||
-            currentEmpleado.rol === "Administrador",
+            $authStore.profile?.rol === "Administrador" ||
+            currentEmpleado?.rol === "Administrador" ||
+            currentEmpleado?.nivelAcceso === "admin" ||
+            (!$authStore.profile?.rol && !$authStore.profile?.nivelAcceso && !currentEmpleado),
     );
 
     let filtroEmpleadoId = $state("todos");
     let cajaMode = $state("abierta"); // 'abierta' (turno actual, ceros tras cierre) | 'historico' (acumulado total)
+    let isDescargandoHistorialEmpleado = $state(false);
 
     let transaccionesPermitidas = $derived(
         transacciones.filter((t) => {
             if (cajaMode === "abierta" && t.cerrado === true) return false;
-            if (!isAdministrador) return t.creadoPor === $authStore.user?.uid;
-            if (filtroEmpleadoId !== "todos")
-                return t.creadoPor === filtroEmpleadoId;
+            if (!isAdministrador) {
+                const myUids = [
+                    $authStore.user?.uid,
+                    currentEmpleado?.id,
+                    currentEmpleado?.authUid,
+                ].filter(Boolean);
+                const matchesUid = myUids.includes(t.creadoPor) ||
+                    (t.empleadoId && myUids.includes(t.empleadoId)) ||
+                    (t.abogadoEncargadoUid && myUids.includes(t.abogadoEncargadoUid));
+                const matchesNombre = currentEmpleado?.nombre && t.creadoPorNombre &&
+                    t.creadoPorNombre.trim().toLowerCase() === currentEmpleado.nombre.trim().toLowerCase();
+                return matchesUid || matchesNombre;
+            }
+            if (filtroEmpleadoId !== "todos") {
+                const empFiltro = empleados.find(
+                    (e) =>
+                        e.id === filtroEmpleadoId ||
+                        e.authUid === filtroEmpleadoId,
+                );
+                const targetUids = empFiltro
+                    ? [empFiltro.id, empFiltro.authUid, filtroEmpleadoId].filter(Boolean)
+                    : [filtroEmpleadoId];
+                const matchesUid = targetUids.includes(t.creadoPor) ||
+                    (t.empleadoId && targetUids.includes(t.empleadoId)) ||
+                    (t.abogadoEncargadoUid && targetUids.includes(t.abogadoEncargadoUid));
+                const matchesNombre = empFiltro?.nombre && t.creadoPorNombre &&
+                    t.creadoPorNombre.trim().toLowerCase() === empFiltro.nombre.trim().toLowerCase();
+                return matchesUid || matchesNombre;
+            }
             return true;
         }),
     );
+
+    // Métricas del Colaborador Seleccionado (Historial Integral Acumulado)
+    let statsEmpleadoSeleccionado = $derived.by(() => {
+        let ingHonorarios = 0;
+        let ingCapital = 0;
+        let egresos = 0;
+        let count = transaccionesPermitidas.length;
+
+        transaccionesPermitidas.forEach((t) => {
+            const m = Number(t.monto) || 0;
+            const esCap = t.categoria === "Capital" || t.esCapital === true;
+            if (t.tipo === "Ingreso") {
+                if (esCap) ingCapital += m;
+                else ingHonorarios += m;
+            } else if (t.tipo === "Egreso") {
+                egresos += m;
+            }
+        });
+
+        const totalIng = ingHonorarios + ingCapital;
+        return {
+            totalIngresos: totalIng,
+            ingresosHonorarios: ingHonorarios,
+            ingresosCapital: ingCapital,
+            totalEgresos: egresos,
+            balance: totalIng - egresos,
+            count,
+        };
+    });
 
     // View state
     let activeTab = $state("movimientos"); // 'movimientos' | 'cierres' | 'recurrentes'
@@ -83,7 +143,11 @@
     let cierreSeleccionado = $state(null);
     let isDescargandoPdfCierre = $state(false);
 
-    // Fecha y Hora de Corte configurables por el Administrador General
+    // Modalidad de Cierre de Caja: 'INDIVIDUAL' (por empleado) o 'GENERAL' (todos)
+    let tipoCierreSeleccionado = $state("INDIVIDUAL");
+    let empleadoTargetCierre = $state("todos");
+
+    // Fecha y Hora de Corte configurables por el Administrador o Empleado
     let fechaCorteCierre = $state(new Date().toISOString().split("T")[0]);
     let horaCorteCierre = $state(new Date().toTimeString().slice(0, 5));
     let casosPorArchivar = $state([]);
@@ -112,14 +176,25 @@
         cargandoArqueo = true;
         try {
             const fechaObj = getCorteDateObj();
-            arqueoPrevio = await getTransaccionesAbiertas(empleados, fechaObj);
+            const isIndiv = !isAdministrador || (tipoCierreSeleccionado === "INDIVIDUAL" && empleadoTargetCierre && empleadoTargetCierre !== "todos");
+            const targetUid = !isAdministrador
+                ? ($authStore.user?.uid)
+                : (isIndiv ? empleadoTargetCierre : null);
+
+            arqueoPrevio = await getTransaccionesAbiertas(empleados, fechaObj, targetUid);
 
             // Consultar trámites finalizados hasta la fecha/hora seleccionada
-            const snapCasos = await getDocs(collection(db, "casos"));
+            const snapCasos = await getDocs(getTenantCollection("casos"));
             const porArchivar = [];
+            const empRecord = targetUid ? empleados.find(e => e.authUid === targetUid || e.id === targetUid) : null;
+            const empUids = empRecord ? [empRecord.id, empRecord.authUid, targetUid].filter(Boolean) : (targetUid ? [targetUid] : null);
+
             snapCasos.forEach((docSnap) => {
                 const data = docSnap.data();
                 if (data.estado === "Finalizado" && !data.archivado) {
+                    if (empUids && !empUids.includes(data.abogadoEncargado) && !empUids.includes(data.creadoPor)) {
+                        return;
+                    }
                     const fc = data.fechaCreacion?.toDate
                         ? data.fechaCreacion.toDate()
                         : data.fechaCreacion
@@ -145,12 +220,69 @@
 
     async function refrescarTotales() {
         if ($authStore.user) {
-            const uid = isAdministrador
-                ? filtroEmpleadoId
-                : $authStore.user.uid;
-            const t = await getTotales(uid, cajaMode === "abierta");
+            let uid = isAdministrador ? filtroEmpleadoId : $authStore.user.uid;
+            let altUids = [];
+            if (!isAdministrador && currentEmpleado) {
+                altUids = [currentEmpleado.id, currentEmpleado.authUid, currentEmpleado.nombre, $authStore.user.uid].filter(Boolean);
+            } else if (isAdministrador && filtroEmpleadoId !== "todos") {
+                const empFiltro = empleados.find(
+                    (e) => e.id === filtroEmpleadoId || e.authUid === filtroEmpleadoId,
+                );
+                if (empFiltro) {
+                    altUids = [empFiltro.id, empFiltro.authUid, empFiltro.nombre].filter(Boolean);
+                }
+            }
+            const t = await getTotales(uid, cajaMode === "abierta", null, altUids);
             totalIngresos = t.ingresos;
             totalEgresos = t.egresos;
+        }
+    }
+
+    function cambiarModoCaja(nuevoModo) {
+        cajaMode = nuevoModo;
+        if (nuevoModo === "historico") {
+            if (limiteTransacciones < 500) {
+                limiteTransacciones = 500;
+                if (unsubscribeT) unsubscribeT();
+                unsubscribeT = subscribeToTransacciones(limiteTransacciones, (data) => {
+                    transacciones = data;
+                    loading = false;
+                });
+            }
+        }
+    }
+
+    async function descargarHistorialEmpleadoPdf(targetEmpId = null) {
+        const empId = targetEmpId || (isAdministrador ? filtroEmpleadoId : ($authStore.user?.uid || currentEmpleado?.id));
+        if (!empId || empId === "todos") {
+            alert("Por favor selecciona un colaborador para exportar su historial acumulado completo.");
+            return;
+        }
+
+        const empObj = empleados.find((e) => e.id === empId || e.authUid === empId) || currentEmpleado;
+        isDescargandoHistorialEmpleado = true;
+        try {
+            const altUids = [empObj?.id, empObj?.authUid, empObj?.nombre, empId].filter(Boolean);
+            const datosHistorial = await getHistorialAcumuladoEmpleado(empId, altUids, empObj?.nombre || "");
+
+            await generarActaHistorialEmpleado({
+                empleado: empObj || { nombre: "Colaborador", cargo: "Personal" },
+                transacciones: datosHistorial.transacciones,
+                totales: {
+                    totalIngresos: datosHistorial.totalIngresos,
+                    ingresosCapital: datosHistorial.ingresosCapital,
+                    ingresosHonorarios: datosHistorial.ingresosHonorarios,
+                    totalEgresos: datosHistorial.totalEgresos,
+                    balance: datosHistorial.balance,
+                    totalOperaciones: datosHistorial.totalOperaciones,
+                },
+                empresaConfig: $empresaStore,
+            });
+        } catch (err) {
+            console.error("Error al descargar historial del empleado:", err);
+            alert("Ocurrió un error al generar el PDF del historial acumulado.");
+        } finally {
+            isDescargandoHistorialEmpleado = false;
         }
     }
 
@@ -210,12 +342,29 @@
         });
     }
 
-    async function abrirModalCerrarCaja() {
+    async function abrirModalCerrarCaja(empleadoPre = null) {
         try {
             const ahora = new Date();
             fechaCorteCierre = ahora.toISOString().split("T")[0];
             horaCorteCierre = ahora.toTimeString().slice(0, 5);
             observacionesCierre = "";
+
+            if (!isAdministrador) {
+                tipoCierreSeleccionado = "INDIVIDUAL";
+                empleadoTargetCierre = $authStore.user?.uid;
+            } else {
+                if (empleadoPre) {
+                    tipoCierreSeleccionado = "INDIVIDUAL";
+                    empleadoTargetCierre = empleadoPre;
+                } else if (filtroEmpleadoId !== "todos") {
+                    tipoCierreSeleccionado = "INDIVIDUAL";
+                    empleadoTargetCierre = filtroEmpleadoId;
+                } else {
+                    tipoCierreSeleccionado = "INDIVIDUAL";
+                    empleadoTargetCierre = empleados[0]?.authUid || empleados[0]?.id || "todos";
+                }
+            }
+
             await recalcularArqueo();
             isCerrarCajaModalOpen = true;
         } catch (e) {
@@ -227,11 +376,18 @@
     async function handleConfirmarCierreCaja() {
         const fechaObj = getCorteDateObj();
         const fechaLegible = `${fechaCorteCierre} a las ${horaCorteCierre}`;
-        if (
-            !confirm(
-                `¿Confirmas el Cierre de Caja General con fecha de corte ${fechaLegible}?\n\n• Los balances de todos los abogados y empleados quedarán en Bs. 0.00.\n• Se archivarán ${casosPorArchivar.length} trámites finalizados al Historial.\n• Se generará el acta oficial de auditoría.`,
-            )
-        ) {
+        const isIndiv = !isAdministrador || (tipoCierreSeleccionado === "INDIVIDUAL" && empleadoTargetCierre && empleadoTargetCierre !== "todos");
+        const empTargetUid = !isAdministrador ? $authStore.user?.uid : (isIndiv ? empleadoTargetCierre : "todos");
+        const targetEmp = isIndiv ? empleados.find(e => e.authUid === empTargetUid || e.id === empTargetUid) : null;
+        const targetNombre = targetEmp
+            ? (targetEmp.nombre + (targetEmp.apellidos ? ` ${targetEmp.apellidos}` : ""))
+            : (!isAdministrador ? ($authStore.profile?.name || "Mi Caja") : "Todos los Empleados (General)");
+
+        const mensajeConfirm = isIndiv
+            ? `¿Confirmas el Cierre de Caja INDIVIDUAL de "${targetNombre}" con fecha de corte ${fechaLegible}?\n\n• Su balance quedará en Bs. 0.00.\n• Se archivarán ${casosPorArchivar.length} trámites finalizados correspondientes.\n• Las cajas de los demás empleados continuarán abiertas.`
+            : `¿Confirmas el Cierre de Caja GENERAL con fecha de corte ${fechaLegible}?\n\n• Los balances de todos los abogados y empleados quedarán en Bs. 0.00.\n• Se archivarán ${casosPorArchivar.length} trámites finalizados al Historial.\n• Se generará el acta oficial de auditoría general.`;
+
+        if (!confirm(mensajeConfirm)) {
             return;
         }
 
@@ -240,8 +396,9 @@
             const adminNombre =
                 $authStore.profile?.name ||
                 $authStore.profile?.nombre ||
-                "Administrador General";
-            const adminEmail = $authStore.user?.email || "admin@casalegal.bo";
+                currentEmpleado?.nombre ||
+                (isAdministrador ? "Administrador General" : "Personal Legal");
+            const adminEmail = $authStore.user?.email || "usuario@casalegal.bo";
             const adminUid = $authStore.user?.uid || "admin";
 
             const resultadoCierre = await ejecutarCierreDeCaja({
@@ -251,6 +408,8 @@
                 observaciones: observacionesCierre,
                 empleados,
                 fechaCorte: fechaObj,
+                filtroEmpleadoUid: empTargetUid,
+                tipoCierre: isIndiv ? "INDIVIDUAL" : "GENERAL",
             });
 
             isCerrarCajaModalOpen = false;
@@ -286,7 +445,15 @@
     }
 
     function loadMore() {
-        limiteTransacciones += 50;
+        limiteTransacciones += 150;
+        if (unsubscribeT) unsubscribeT();
+        unsubscribeT = subscribeToTransacciones(limiteTransacciones, (data) => {
+            transacciones = data;
+        });
+    }
+
+    function cargarTodoElHistorial() {
+        limiteTransacciones = 1000;
         if (unsubscribeT) unsubscribeT();
         unsubscribeT = subscribeToTransacciones(limiteTransacciones, (data) => {
             transacciones = data;
@@ -294,7 +461,7 @@
     }
 
     function formatCurrency(monto) {
-        return `Bs. ${monto.toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        return `Bs. ${(Number(monto) || 0).toLocaleString("es-BO", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     }
 
     async function handleAddMovimiento(e) {
@@ -312,6 +479,8 @@
             const categoriaFinal =
                 formCategoria === "Otro" ? customCategoria : formCategoria;
 
+            const creatorName = $authStore.profile?.name || $authStore.profile?.nombre || currentEmpleado?.nombre || 'Personal Legal';
+
             await addTransaccion({
                 tipo: formTipo,
                 monto: parseFloat(formMonto),
@@ -321,12 +490,13 @@
                 reciboUrl,
                 fechaHora: new Date(),
                 creadoPor: $authStore.user?.uid,
+                creadoPorNombre: creatorName,
+                empleadoId: currentEmpleado?.id || null,
             });
 
             // Notificación Push & Gmail al Administrador y equipo si es un Ingreso
             if (formTipo === 'Ingreso') {
                 const adminEmail = $empresaStore?.email || $authStore.user?.email || 'admin@casalegal.bo';
-                const creatorName = $authStore.profile?.name || $authStore.profile?.nombre || currentEmpleado?.nombre || 'Personal Legal';
                 notificarNuevoIngresoFinanciero({
                     monto: parseFloat(formMonto),
                     concepto: formConcepto,
@@ -436,7 +606,18 @@
             const filterUid = isAdministrador
                 ? filtroEmpleadoId
                 : $authStore.user?.uid;
-            const txs = await getTransaccionesPorRango(iDate, fDate, filterUid);
+            let altUids = [];
+            if (!isAdministrador && currentEmpleado) {
+                altUids = [currentEmpleado.id, currentEmpleado.authUid, currentEmpleado.nombre, $authStore.user?.uid].filter(Boolean);
+            } else if (isAdministrador && filtroEmpleadoId !== "todos") {
+                const empFiltro = empleados.find(
+                    (e) => e.id === filtroEmpleadoId || e.authUid === filtroEmpleadoId,
+                );
+                if (empFiltro) {
+                    altUids = [empFiltro.id, empFiltro.authUid, empFiltro.nombre].filter(Boolean);
+                }
+            }
+            const txs = await getTransaccionesPorRango(iDate, fDate, filterUid, altUids);
 
             const doc = new jsPDF();
             doc.setFontSize(22);
@@ -680,20 +861,18 @@
             </button>
 
             {#if !$modoCelular}
-                {#if isAdministrador}
-                    <!-- Botón Cerrar Caja Exclusivo para Administrador General -->
-                    <button
-                        onclick={abrirModalCerrarCaja}
-                        class="w-full sm:w-auto py-sm px-md rounded-xl font-bold bg-gradient-to-r from-[#006a39] to-[#004d28] text-[#ffe08e] hover:brightness-110 border border-[#c5a059]/60 shadow-lg shadow-[#006a39]/20 flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
-                        title="Cerrar caja y liquidar balances de todos a cero"
+                <!-- Botón Cerrar Caja: Disponible para Administrador (por empleado o general) y para Empleados (su propia caja) -->
+                <button
+                    onclick={() => abrirModalCerrarCaja()}
+                    class="w-full sm:w-auto py-sm px-md rounded-xl font-bold bg-gradient-to-r from-[#006a39] to-[#004d28] text-[#ffe08e] hover:brightness-110 border border-[#c5a059]/60 shadow-lg shadow-[#006a39]/20 flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
+                    title={isAdministrador ? "Cerrar caja por empleado o cierre general" : "Cerrar mi caja y liquidar mi turno a Bs. 0.00"}
+                >
+                    <span
+                        class="material-symbols-outlined text-[20px] text-[#ffe08e]"
+                        >point_of_sale</span
                     >
-                        <span
-                            class="material-symbols-outlined text-[20px] text-[#ffe08e]"
-                            >point_of_sale</span
-                        >
-                        <span>Cerrar Caja</span>
-                    </button>
-                {/if}
+                    <span>{isAdministrador ? "Cerrar Caja" : "Cerrar Mi Caja"}</span>
+                </button>
 
                 <div
                     class="flex gap-xs w-full sm:w-auto bg-surface-container-high/60 p-1 rounded-xl border border-outline-variant"
@@ -749,7 +928,7 @@
                 class="inline-flex rounded-lg border border-outline-variant p-0.5 bg-surface-container"
             >
                 <button
-                    onclick={() => (cajaMode = "abierta")}
+                    onclick={() => cambiarModoCaja("abierta")}
                     class="px-3 py-1.5 rounded-md text-label-sm font-bold transition-all {cajaMode ===
                     'abierta'
                         ? 'bg-white text-primary shadow-xs'
@@ -758,7 +937,7 @@
                     Caja Activa (Turno)
                 </button>
                 <button
-                    onclick={() => (cajaMode = "historico")}
+                    onclick={() => cambiarModoCaja("historico")}
                     class="px-3 py-1.5 rounded-md text-label-sm font-bold transition-all {cajaMode ===
                     'historico'
                         ? 'bg-white text-primary shadow-xs'
@@ -769,7 +948,7 @@
             </div>
 
             {#if isAdministrador}
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                     <span
                         class="text-label-sm text-on-surface-variant font-bold"
                         >Filtrar por:</span
@@ -780,14 +959,167 @@
                     >
                         <option value="todos">Vista General (Todos)</option>
                         {#each empleados as emp}
-                            <option value={emp.authUid}
-                                >{emp.nombre} {emp.apellidos}</option
+                            <option value={emp.authUid || emp.id}
+                                >{emp.nombre} {emp.apellidos || ''}</option
                             >
                         {/each}
                     </select>
+
+                    {#if filtroEmpleadoId !== 'todos'}
+                        {@const empSel = empleados.find(e => e.authUid === filtroEmpleadoId || e.id === filtroEmpleadoId)}
+                        <button
+                            type="button"
+                            onclick={() => abrirModalCerrarCaja(filtroEmpleadoId)}
+                            class="px-3 py-2 rounded-lg bg-primary/10 border border-primary/30 text-primary hover:bg-primary hover:text-on-primary transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                            title="Cerrar la caja únicamente de {empSel?.nombre || 'este empleado'}"
+                        >
+                            <span class="material-symbols-outlined text-[16px]">point_of_sale</span>
+                            <span>Cerrar Caja de {empSel?.nombre || 'Empleado'}</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onclick={() => descargarHistorialEmpleadoPdf(filtroEmpleadoId)}
+                            disabled={isDescargandoHistorialEmpleado}
+                            class="px-3 py-2 rounded-lg bg-secondary/15 border border-secondary/40 text-on-surface hover:bg-secondary hover:text-on-secondary transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                            title="Descargar PDF de todo el historial acumulado de este empleado"
+                        >
+                            {#if isDescargandoHistorialEmpleado}
+                                <span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+                                <span>Generando PDF...</span>
+                            {:else}
+                                <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                                <span>Acta Historial ({empSel?.nombre ? empSel.nombre.split(' ')[0] : 'Empleado'})</span>
+                            {/if}
+                        </button>
+                    {/if}
                 </div>
+            {:else}
+                <button
+                    type="button"
+                    onclick={() => descargarHistorialEmpleadoPdf($authStore.user?.uid)}
+                    disabled={isDescargandoHistorialEmpleado}
+                    class="px-3 py-2 rounded-lg bg-secondary/15 border border-secondary/40 text-on-surface hover:bg-secondary hover:text-on-secondary transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                    title="Descargar mi historial acumulado completo en PDF"
+                >
+                    {#if isDescargandoHistorialEmpleado}
+                        <span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+                        <span>Generando Mi Historial...</span>
+                    {:else}
+                        <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                        <span>Descargar Mi Historial (PDF)</span>
+                    {/if}
+                </button>
             {/if}
         </div>
+
+        <!-- Panel de Historial Acumulado del Colaborador -->
+        {#if (filtroEmpleadoId !== 'todos' || !isAdministrador)}
+            {@const empActive = isAdministrador 
+                ? empleados.find(e => e.authUid === filtroEmpleadoId || e.id === filtroEmpleadoId)
+                : currentEmpleado}
+            <div class="mb-lg p-5 rounded-2xl border {cajaMode === 'historico' ? 'bg-gradient-to-r from-emerald-50/80 to-amber-50/40 border-primary/30 shadow-sm' : 'bg-surface-container-low border-outline-variant'} transition-all">
+                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3 border-b border-outline-variant/60">
+                    <div class="flex items-center gap-3">
+                        <div class="w-12 h-12 rounded-xl bg-primary text-on-primary font-bold flex items-center justify-center text-lg shadow-xs overflow-hidden">
+                            {#if empActive?.photoURL}
+                                <img src={empActive.photoURL} alt={empActive.nombre} class="w-full h-full object-cover" />
+                            {:else}
+                                {(empActive?.nombre || 'E').slice(0, 1)}
+                            {/if}
+                        </div>
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <h3 class="font-bold text-title-md text-on-surface">
+                                    {empActive?.nombre || 'Colaborador'} {empActive?.apellidos || ''}
+                                </h3>
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono {cajaMode === 'historico' ? 'bg-primary text-on-primary' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'}">
+                                    {cajaMode === 'historico' ? 'HISTORIAL ACUMULADO INTEGRAL' : 'TURNO ACTIVO'}
+                                </span>
+                            </div>
+                            <p class="text-[11px] text-on-surface-variant mt-0.5">
+                                Cargo: <strong>{empActive?.cargo || empActive?.rol || 'Abogado / Personal'}</strong> • Estado: <span class="text-emerald-700 font-bold">{empActive?.estado || 'Activo'}</span> • Operaciones: <strong>{statsEmpleadoSeleccionado.count}</strong>
+                            </p>
+                        </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        onclick={() => descargarHistorialEmpleadoPdf(empActive?.authUid || empActive?.id)}
+                        disabled={isDescargandoHistorialEmpleado}
+                        class="px-4 py-2 rounded-xl bg-primary text-on-primary hover:bg-primary/90 font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                    >
+                        {#if isDescargandoHistorialEmpleado}
+                            <span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+                            <span>Generando...</span>
+                        {:else}
+                            <span class="material-symbols-outlined text-[16px]">file_download</span>
+                            <span>Exportar Historial Completo (PDF)</span>
+                        {/if}
+                    </button>
+                </div>
+
+                <!-- 4 Tarjetas de Métricas del Empleado (Incluyendo Capital) -->
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+                    <div class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs">
+                        <div class="text-[10px] font-bold uppercase text-emerald-800 flex items-center justify-between">
+                            <span>Ingresos Totales</span>
+                            <span class="material-symbols-outlined text-[15px] text-emerald-600">trending_up</span>
+                        </div>
+                        <div class="font-bold text-lg text-emerald-700 mt-1">
+                            {formatCurrency(statsEmpleadoSeleccionado.totalIngresos)}
+                        </div>
+                        <div class="text-[10px] text-on-surface-variant/70 mt-0.5">
+                            Honorarios + Capital Aportado
+                        </div>
+                    </div>
+
+                    <div class="p-3 bg-white rounded-xl border border-amber-300 shadow-2xs bg-amber-50/30">
+                        <div class="text-[10px] font-bold uppercase text-amber-800 flex items-center justify-between">
+                            <span>Capital Contabilizado</span>
+                            <span class="material-symbols-outlined text-[15px] text-amber-600">account_balance_wallet</span>
+                        </div>
+                        <div class="font-bold text-lg text-amber-700 mt-1">
+                            {formatCurrency(statsEmpleadoSeleccionado.ingresosCapital)}
+                        </div>
+                        <div class="text-[10px] text-amber-800/80 mt-0.5">
+                            Fondo Admin para Operaciones
+                        </div>
+                    </div>
+
+                    <div class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs">
+                        <div class="text-[10px] font-bold uppercase text-red-800 flex items-center justify-between">
+                            <span>Egresos Totales</span>
+                            <span class="material-symbols-outlined text-[15px] text-red-600">trending_down</span>
+                        </div>
+                        <div class="font-bold text-lg text-red-700 mt-1">
+                            {formatCurrency(statsEmpleadoSeleccionado.totalEgresos)}
+                        </div>
+                        <div class="text-[10px] text-on-surface-variant/70 mt-0.5">
+                            Gastos y compras registrados
+                        </div>
+                    </div>
+
+                    <div class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs {statsEmpleadoSeleccionado.balance >= 0 ? 'border-primary/40' : 'border-red-300'}">
+                        <div class="text-[10px] font-bold uppercase text-on-surface-variant flex items-center justify-between">
+                            <span>Balance Acumulado</span>
+                            <span class="material-symbols-outlined text-[15px] {statsEmpleadoSeleccionado.balance >= 0 ? 'text-primary' : 'text-red-500'}">balance</span>
+                        </div>
+                        <div class="font-bold text-lg {statsEmpleadoSeleccionado.balance >= 0 ? 'text-primary' : 'text-red-600'} mt-1">
+                            {formatCurrency(statsEmpleadoSeleccionado.balance)}
+                        </div>
+                        <div class="text-[10px] text-on-surface-variant/70 mt-0.5">
+                            Saldos pendientes o liquidados
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-3 text-[11px] text-emerald-900 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg flex items-center gap-2">
+                    <span class="material-symbols-outlined text-[16px] text-emerald-700 shrink-0">verified</span>
+                    <span><strong>Auditoría Contable Activa:</strong> El Capital otorgado por Administración está 100% contabilizado en los ingresos y en el balance de este colaborador.</span>
+                </div>
+            </div>
+        {/if}
         <!-- Dashboard Overview (Bento Grid) -->
         <div class="grid grid-cols-12 gap-lg mb-2xl">
             <!-- Ingresos Total Card -->
@@ -971,7 +1303,7 @@
                                 <div class="mt-2 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2">
                                     <span class="material-symbols-outlined text-[18px] text-amber-600 shrink-0">account_balance</span>
                                     <div>
-                                        <strong class="font-bold">Aporte de Capital:</strong> Fondo otorgado por el Administrador para gastos operativos de empleados. Suma a la caja física pero se excluye de las ventas por honorarios en el Modo Jefe.
+                                        <strong class="font-bold">Aporte de Capital:</strong> Fondo otorgado por el Administrador. Se contabiliza plenamente como Ingreso y suma a todos los totales de caja, balances y reportes.
                                     </div>
                                 </div>
                             {/if}
@@ -1263,10 +1595,19 @@
                                                 <td
                                                     class="px-lg py-md text-label-sm text-on-surface-variant"
                                                 >
-                                                    <span
-                                                        class="bg-surface-container px-2 py-1 rounded-full border border-outline-variant/30"
-                                                        >{trx.categoria}</span
-                                                    >
+                                                    {#if trx.categoria === 'Capital' || trx.esCapital}
+                                                        <span
+                                                            class="bg-amber-100 text-amber-900 border border-amber-300 font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 text-[11px] shadow-2xs"
+                                                        >
+                                                            <span class="material-symbols-outlined text-[13px] text-amber-700">account_balance_wallet</span>
+                                                            Capital (Aporte)
+                                                        </span>
+                                                    {:else}
+                                                        <span
+                                                            class="bg-surface-container px-2 py-1 rounded-full border border-outline-variant/30"
+                                                            >{trx.categoria}</span
+                                                        >
+                                                    {/if}
                                                 </td>
                                                 <td
                                                     class="px-lg py-md font-bold {trx.tipo ===
@@ -1274,11 +1615,21 @@
                                                         ? 'text-primary'
                                                         : 'text-error'}"
                                                 >
-                                                    {trx.tipo === "Ingreso"
-                                                        ? "+"
-                                                        : "-"}{formatCurrency(
-                                                        trx.monto,
-                                                    )}
+                                                    <div class="text-sm">
+                                                        {trx.tipo === "Ingreso"
+                                                            ? "+"
+                                                            : "-"}{formatCurrency(
+                                                            trx.monto,
+                                                        )}
+                                                    </div>
+                                                    {#if trx.categoria === 'Capital' || trx.esCapital}
+                                                        <span class="text-[10px] text-amber-700 font-bold block">+ Capital Contabilizado</span>
+                                                    {/if}
+                                                    {#if trx.cerrado}
+                                                        <span class="text-[9px] bg-surface-container text-outline px-1.5 py-0.5 rounded font-mono inline-block mt-0.5">Liquidado en Cierre</span>
+                                                    {:else}
+                                                        <span class="text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded font-mono font-bold inline-block mt-0.5">Turno Activo</span>
+                                                    {/if}
                                                 </td>
                                                 <td
                                                     class="px-lg py-md text-center flex items-center gap-2"
@@ -1330,13 +1681,21 @@
 
                         {#if transacciones.length >= limiteTransacciones}
                             <div
-                                class="p-md flex justify-center border-t border-outline-variant bg-surface-container-lowest"
+                                class="p-md flex flex-wrap justify-center items-center gap-3 border-t border-outline-variant bg-surface-container-lowest"
                             >
                                 <button
                                     onclick={loadMore}
-                                    class="bg-surface-container-high hover:bg-surface-variant text-on-surface py-2 px-6 rounded-full font-bold transition-colors shadow-sm"
+                                    class="bg-surface-container-high hover:bg-surface-variant text-on-surface py-2 px-5 rounded-full font-bold transition-colors shadow-sm text-xs cursor-pointer flex items-center gap-1.5"
                                 >
-                                    Cargar más movimientos
+                                    <span class="material-symbols-outlined text-[16px]">expand_more</span>
+                                    <span>Cargar +150 movimientos</span>
+                                </button>
+                                <button
+                                    onclick={cargarTodoElHistorial}
+                                    class="bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 py-2 px-5 rounded-full font-bold transition-colors shadow-sm text-xs cursor-pointer flex items-center gap-1.5"
+                                >
+                                    <span class="material-symbols-outlined text-[16px]">all_inclusive</span>
+                                    <span>Cargar Todo el Historial Acumulado (Sin Límite)</span>
                                 </button>
                             </div>
                         {/if}
@@ -1366,18 +1725,16 @@
                                     arqueos realizados.
                                 </p>
                             </div>
-                            {#if isAdministrador}
-                                <button
-                                    onclick={abrirModalCerrarCaja}
-                                    class="px-4 py-2 rounded-xl font-bold bg-[#006a39] text-[#ffe08e] hover:bg-[#004d28] border border-[#c5a059] flex items-center gap-1.5 shadow-sm text-label-md"
+                            <button
+                                onclick={() => abrirModalCerrarCaja()}
+                                class="px-4 py-2 rounded-xl font-bold bg-[#006a39] text-[#ffe08e] hover:bg-[#004d28] border border-[#c5a059] flex items-center gap-1.5 shadow-sm text-label-md cursor-pointer transition-all active:scale-95"
+                            >
+                                <span
+                                    class="material-symbols-outlined text-[18px]"
+                                    >add_circle</span
                                 >
-                                    <span
-                                        class="material-symbols-outlined text-[18px]"
-                                        >add_circle</span
-                                    >
-                                    Nuevo Cierre
-                                </button>
-                            {/if}
+                                {isAdministrador ? "Nuevo Cierre" : "Cerrar Mi Caja"}
+                            </button>
                         </div>
 
                         <div class="p-md space-y-3">
@@ -1417,7 +1774,7 @@
                                         >
                                             <div class="space-y-1">
                                                 <div
-                                                    class="flex items-center gap-2"
+                                                    class="flex items-center gap-2 flex-wrap"
                                                 >
                                                     <span
                                                         class="font-mono font-bold text-label-md px-2.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20"
@@ -1425,6 +1782,21 @@
                                                         {cierre.folio ||
                                                             "CORTE-001"}
                                                     </span>
+                                                    {#if cierre.tipoCierre === 'INDIVIDUAL'}
+                                                        <span
+                                                            class="text-[11px] font-bold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200 flex items-center gap-1"
+                                                        >
+                                                            <span class="material-symbols-outlined text-[13px]">person</span>
+                                                            Caja: {cierre.empleadoObjetivoNombre || 'Empleado'}
+                                                        </span>
+                                                    {:else}
+                                                        <span
+                                                            class="text-[11px] font-bold text-purple-800 bg-purple-50 px-2.5 py-0.5 rounded-full border border-purple-200 flex items-center gap-1"
+                                                        >
+                                                            <span class="material-symbols-outlined text-[13px]">groups</span>
+                                                            Cierre General (Todos)
+                                                        </span>
+                                                    {/if}
                                                     <span
                                                         class="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200"
                                                     >
@@ -1816,23 +2188,31 @@
             <div class="px-6 py-5 border-b border-outline-variant bg-surface-container-low flex justify-between items-start shrink-0">
                 <div>
                     <div class="flex items-center gap-2 mb-1">
-                        <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-primary text-on-primary">
-                            Auditoría de Administración General
-                        </span>
+                        {#if isAdministrador}
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-primary text-on-primary">
+                                Auditoría de Administración General
+                            </span>
+                        {:else}
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-emerald-600 text-white">
+                                Cierre de Mi Caja
+                            </span>
+                        {/if}
                         <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/10 text-amber-700 border border-amber-300">
                             Corte Oficial
                         </span>
                     </div>
                     <h3 class="font-bold text-headline-md text-on-surface">
-                        Cierre de Caja y Balance a Bs. 0.00
+                        {isAdministrador ? (tipoCierreSeleccionado === 'INDIVIDUAL' ? 'Cierre de Caja por Empleado' : 'Cierre de Caja General') : 'Cierre de Mi Caja Personal'}
                     </h3>
                     <p class="text-xs text-on-surface-variant mt-0.5">
-                        Indica el día, fecha y hora exacta del corte. Todas las cuentas de los empleados quedarán en ceros y se archivarán los trámites finalizados.
+                        {isAdministrador 
+                            ? 'Selecciona si deseas cerrar la caja de un empleado en particular o liquidar todas las cuentas en un cierre general.'
+                            : 'Al confirmar, tu turno se cerrará, tu balance quedará en Bs. 0.00 y se archivarán los trámites finalizados correspondientes a tu gestión.'}
                     </p>
                 </div>
                 <button
                     onclick={() => isCerrarCajaModalOpen = false}
-                    class="p-2 hover:bg-surface-container rounded-full text-on-surface-variant hover:text-on-surface transition-colors"
+                    class="p-2 hover:bg-surface-container rounded-full text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
                     title="Cerrar ventana"
                 >
                     <span class="material-symbols-outlined text-[22px]">close</span>
@@ -1842,12 +2222,93 @@
             <!-- Modal Body (Scrollable) -->
             <div class="p-6 overflow-y-auto space-y-6 flex-1">
                 
-                <!-- 1. Configuración de Día, Fecha y Hora del Corte -->
+                <!-- 1. Modalidad de Cierre (Solo Administradores) o Banner Personal (Empleados) -->
+                {#if isAdministrador}
+                    <div class="bg-surface-container-lowest border border-outline-variant p-5 rounded-2xl shadow-xs space-y-3">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                                <span class="material-symbols-outlined text-[18px]">tune</span>
+                                1. Modalidad del Cierre de Caja
+                            </span>
+                            <span class="text-[11px] font-bold text-primary font-mono bg-primary/10 px-2 py-0.5 rounded">
+                                {tipoCierreSeleccionado === 'INDIVIDUAL' ? 'Por Empleado Individual' : 'General (Todas las Cajas)'}
+                            </span>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <button
+                                type="button"
+                                onclick={() => { tipoCierreSeleccionado = 'INDIVIDUAL'; if (!empleadoTargetCierre || empleadoTargetCierre === 'todos') { empleadoTargetCierre = empleados[0]?.authUid || empleados[0]?.id || 'todos'; } recalcularArqueo(); }}
+                                class="p-3.5 rounded-xl border text-left flex items-start gap-3 transition-all cursor-pointer {tipoCierreSeleccionado === 'INDIVIDUAL' ? 'bg-primary/10 border-primary ring-1 ring-primary shadow-xs' : 'bg-surface border-outline-variant hover:bg-surface-container/50'}"
+                            >
+                                <span class="material-symbols-outlined text-[24px] text-primary shrink-0 mt-0.5">person</span>
+                                <div>
+                                    <div class="text-xs font-bold text-on-surface">Caja por Empleado (Individual)</div>
+                                    <div class="text-[10px] text-on-surface-variant mt-0.5">Cerrar y liquidar la caja de un solo abogado/cajero sin tocar las demás</div>
+                                </div>
+                            </button>
+
+                            <button
+                                type="button"
+                                onclick={() => { tipoCierreSeleccionado = 'GENERAL'; empleadoTargetCierre = 'todos'; recalcularArqueo(); }}
+                                class="p-3.5 rounded-xl border text-left flex items-start gap-3 transition-all cursor-pointer {tipoCierreSeleccionado === 'GENERAL' ? 'bg-primary/10 border-primary ring-1 ring-primary shadow-xs' : 'bg-surface border-outline-variant hover:bg-surface-container/50'}"
+                            >
+                                <span class="material-symbols-outlined text-[24px] text-primary shrink-0 mt-0.5">groups</span>
+                                <div>
+                                    <div class="text-xs font-bold text-on-surface">Cierre General (Todos a la vez)</div>
+                                    <div class="text-[10px] text-on-surface-variant mt-0.5">Cerrar todas las cajas abiertas y liquidar todo el bufete a Bs. 0.00</div>
+                                </div>
+                            </button>
+                        </div>
+
+                        {#if tipoCierreSeleccionado === 'INDIVIDUAL'}
+                            <div class="pt-3 border-t border-outline-variant/60">
+                                <label class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1.5 flex items-center justify-between">
+                                    <span>Empleado cuya caja se cerrará:</span>
+                                    <span class="text-primary text-[10px] font-bold">Solo afectará a este empleado</span>
+                                </label>
+                                <select
+                                    bind:value={empleadoTargetCierre}
+                                    onchange={recalcularArqueo}
+                                    class="w-full bg-surface border border-outline-variant rounded-xl py-2.5 px-3 text-sm font-bold text-on-surface focus:border-primary focus:ring-1 focus:ring-primary outline-none shadow-2xs"
+                                >
+                                    {#each empleados as emp}
+                                        <option value={emp.authUid || emp.id}>
+                                            {emp.nombre} {emp.apellidos || ''} — Rol: {emp.rol || 'Personal'}
+                                        </option>
+                                    {/each}
+                                </select>
+                            </div>
+                        {/if}
+                    </div>
+                {:else}
+                    <div class="bg-primary/5 p-4 rounded-2xl border border-primary/20 flex items-center justify-between gap-3 shadow-xs">
+                        <div class="flex items-center gap-3">
+                            <div class="w-11 h-11 rounded-xl bg-primary text-on-primary flex items-center justify-center font-bold shadow-xs">
+                                <span class="material-symbols-outlined text-[24px]">person</span>
+                            </div>
+                            <div>
+                                <div class="text-[10px] uppercase font-bold tracking-wider text-primary">Cierre de Tu Caja Personal</div>
+                                <div class="text-sm font-bold text-on-surface">
+                                    {$authStore.profile?.name || $authStore.profile?.nombre || currentEmpleado?.nombre || 'Mi Caja'}
+                                </div>
+                                <div class="text-[11px] text-on-surface-variant mt-0.5">
+                                    Se cerrará únicamente tu caja y tu saldo quedará en Bs. 0.00.
+                                </div>
+                            </div>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            Tu Turno
+                        </span>
+                    </div>
+                {/if}
+
+                <!-- 2. Configuración de Día, Fecha y Hora del Corte -->
                 <div class="bg-surface-container-lowest border border-primary/20 rounded-2xl p-5 shadow-sm space-y-4">
                     <div class="flex items-center justify-between">
                         <span class="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
                             <span class="material-symbols-outlined text-[18px]">event_available</span>
-                            1. Fecha y Hora de Corte para el Cierre
+                            2. Fecha y Hora de Corte para el Cierre
                         </span>
                         <button 
                             type="button"
@@ -1905,11 +2366,11 @@
                     </div>
                 </div>
 
-                <!-- 2. Resumen Numérico del Arqueo Previo -->
+                <!-- 3. Resumen Numérico del Arqueo Previo -->
                 <div>
                     <h4 class="text-xs font-bold uppercase tracking-wider text-on-surface-variant mb-3 flex items-center gap-1.5">
                         <span class="material-symbols-outlined text-[18px]">query_stats</span>
-                        2. Arqueo Financiero del Periodo a Liquidar
+                        3. Arqueo Financiero del Periodo a Liquidar
                     </h4>
 
                     {#if cargandoArqueo}
@@ -1962,18 +2423,27 @@
                     {/if}
                 </div>
 
-                <!-- 3. Cuentas de Personal y Abogados: Se restablecen a Bs. 0.00 -->
+                <!-- 4. Cuentas de Personal y Abogados: Se restablecen a Bs. 0.00 -->
                 <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm space-y-3">
                     <div class="flex items-center justify-between">
                         <span class="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
                             <span class="material-symbols-outlined text-[18px]">group</span>
-                            3. Cuentas del Personal Legal (Quedarán en Bs. 0.00)
+                            4. Cuentas del Personal Legal (Quedarán en Bs. 0.00)
                         </span>
                         <span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                             <span class="material-symbols-outlined text-[14px]">check_circle</span>
                             Puesta a Cero Garantizada
                         </span>
                     </div>
+
+                    {#if tipoCierreSeleccionado === 'INDIVIDUAL'}
+                        <div class="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-[11px] flex items-center gap-2">
+                            <span class="material-symbols-outlined text-[16px] text-blue-600 shrink-0">info</span>
+                            <span>
+                                <strong>Liquidación selectiva:</strong> Solo se liquidará y pondrá a Bs. 0.00 la caja de este empleado. Las cajas de los demás miembros del equipo continuarán abiertas y activas.
+                            </span>
+                        </div>
+                    {/if}
 
                     <div class="overflow-x-auto">
                         <table class="w-full text-left text-xs">
@@ -2015,12 +2485,12 @@
                     </div>
                 </div>
 
-                <!-- 4. Trámites Finalizados a Archivar en el Historial -->
+                <!-- 5. Trámites Finalizados a Archivar en el Historial -->
                 <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm space-y-3">
                     <div class="flex items-center justify-between">
                         <span class="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
                             <span class="material-symbols-outlined text-[18px]">archive</span>
-                            4. Trámites y Casos Finalizados a Archivar ({casosPorArchivar.length})
+                            5. Trámites y Casos Finalizados a Archivar ({casosPorArchivar.length})
                         </span>
                         <span class="text-[11px] text-on-surface-variant">
                             Mover al Historial de Trámites
@@ -2054,15 +2524,15 @@
                     {/if}
                 </div>
 
-                <!-- 5. Observaciones del Cierre -->
+                <!-- 6. Observaciones del Cierre -->
                 <div>
                     <label class="block text-xs font-bold text-on-surface-variant uppercase mb-1.5">
-                        5. Observaciones del Cierre de Caja
+                        6. Observaciones del Cierre de Caja
                     </label>
                     <textarea
                         bind:value={observacionesCierre}
                         rows="2"
-                        placeholder="Ej. Arqueo de fin de semana realizado conforme. Fondo de caja física cuadrando con comprobantes."
+                        placeholder="Ej. Arqueo de fin de turno realizado conforme. Fondo de caja física cuadrando con comprobantes."
                         class="w-full bg-surface-container-lowest border border-outline-variant rounded-xl p-3 text-xs focus:border-primary focus:ring-1 focus:ring-primary outline-none"
                     ></textarea>
                 </div>
@@ -2071,7 +2541,7 @@
                 <div class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
                     <span class="material-symbols-outlined text-[20px] text-amber-600 shrink-0">warning</span>
                     <div class="text-[11px] leading-relaxed">
-                        <strong>Atención Auditoría:</strong> Al confirmar, las operaciones abiertas hasta el corte quedarán oficialmente liquidadas, las cuentas de los miembros del equipo se reiniciarán a <strong>Bs. 0.00</strong> y se generará el acta formal inmutable.
+                        <strong>Atención Auditoría:</strong> Al confirmar, las operaciones abiertas hasta el corte quedarán oficialmente liquidadas, el saldo quedará en <strong>Bs. 0.00</strong> y se generará el acta formal inmutable.
                     </div>
                 </div>
 
@@ -2083,7 +2553,7 @@
                     type="button"
                     onclick={() => isCerrarCajaModalOpen = false}
                     disabled={isCerrandoCaja}
-                    class="px-5 py-2.5 rounded-xl font-bold text-xs text-on-surface-variant hover:bg-surface-container transition-colors"
+                    class="px-5 py-2.5 rounded-xl font-bold text-xs text-on-surface-variant hover:bg-surface-container transition-colors cursor-pointer"
                 >
                     Cancelar
                 </button>
@@ -2091,14 +2561,16 @@
                     type="button"
                     onclick={handleConfirmarCierreCaja}
                     disabled={isCerrandoCaja}
-                    class="px-6 py-2.5 rounded-xl font-bold text-xs bg-primary text-on-primary hover:opacity-90 transition-all shadow-md flex items-center gap-2"
+                    class="px-6 py-2.5 rounded-xl font-bold text-xs bg-primary text-on-primary hover:opacity-90 transition-all shadow-md flex items-center gap-2 cursor-pointer active:scale-95"
                 >
                     {#if isCerrandoCaja}
                         <span class="material-symbols-outlined animate-spin text-[18px]">progress_activity</span>
                         Liquidando y Poniendo Cuentas a Cero...
                     {:else}
                         <span class="material-symbols-outlined text-[18px]">verified</span>
-                        Confirmar Cierre y Poner Cuentas a Bs. 0.00
+                        <span>
+                            {tipoCierreSeleccionado === 'INDIVIDUAL' ? 'Confirmar Cierre de Esta Caja (Bs. 0.00)' : 'Confirmar Cierre General (Todas a Bs. 0.00)'}
+                        </span>
                     {/if}
                 </button>
             </div>
@@ -2117,16 +2589,27 @@
             <!-- Header Informe -->
             <div class="px-6 py-5 border-b border-outline-variant bg-emerald-950 text-white flex justify-between items-start shrink-0">
                 <div>
-                    <div class="flex items-center gap-2 mb-1">
+                    <div class="flex items-center gap-2 mb-1 flex-wrap">
                         <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#c5a059] text-[#0c1a14] uppercase">
                             {cierreSeleccionado.folio || "CORTE-OFICIAL"}
                         </span>
+                        {#if cierreSeleccionado.tipoCierre === 'INDIVIDUAL'}
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-100 text-blue-900 border border-blue-300 flex items-center gap-1">
+                                <span class="material-symbols-outlined text-[13px]">person</span>
+                                Caja: {cierreSeleccionado.empleadoObjetivoNombre || "Empleado"}
+                            </span>
+                        {:else}
+                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-purple-100 text-purple-900 border border-purple-300 flex items-center gap-1">
+                                <span class="material-symbols-outlined text-[13px]">groups</span>
+                                Cierre General (Todos)
+                            </span>
+                        {/if}
                         <span class="text-xs text-emerald-200">
                             Estado: Liquidado y Cerrado
                         </span>
                     </div>
                     <h3 class="font-bold text-headline-md text-white font-serif">
-                        Acta Oficial de Cierre de Caja
+                        {cierreSeleccionado.tipoCierre === 'INDIVIDUAL' ? `Acta de Cierre de Caja (${cierreSeleccionado.empleadoObjetivoNombre || 'Empleado'})` : 'Acta Oficial de Cierre de Caja General'}
                     </h3>
                     <p class="text-xs text-white/70 mt-0.5 font-sans">
                         Corte al {getCierreFechaStr(cierreSeleccionado)} a las {getCierreHoraStr(cierreSeleccionado)} por {cierreSeleccionado.cerradoPorNombre || "Administrador General"}

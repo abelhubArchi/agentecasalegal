@@ -45,11 +45,11 @@
 
     // Formulario del Administrador General de la Nueva Firma
     let adminData = $state({
-        nombre: 'Dr. Alejandro Torrez',
+        nombre: '',
         cargo: 'Socio Director General',
-        email: 'admin@torrezabogados.bo',
+        email: '',
         password: '',
-        telefono: '+591 71234567'
+        telefono: ''
     });
 
     function generarPasswordSegura() {
@@ -123,6 +123,14 @@
     }
 
     async function aplicarCopiaEnVivo() {
+        if (!copiaFirma.nombre?.trim()) {
+            alert("Por favor ingresa el nombre comercial de la nueva firma jurídica.");
+            return;
+        }
+        if (!adminData.nombre?.trim()) {
+            alert("Por favor ingresa el nombre del Administrador General / Titular de la nueva firma.");
+            return;
+        }
         guardandoCopia = true;
         try {
             if (!adminData.password) {
@@ -209,18 +217,28 @@
                     type="button"
                     onclick={() => {
                         copiaFirma = {
-                            nombre: $empresaStore?.nombre || 'CASA LEGAL',
-                            subtitulo: $empresaStore?.subtitulo || 'Firma Jurídica e Inmobiliaria',
-                            eslogan: $empresaStore?.eslogan || 'Excelencia, Estrategia y Seguridad Jurídica',
-                            moneda: $empresaStore?.moneda || 'Bs.',
-                            colorPrimario: $empresaStore?.colorPrimario || '#006a39',
-                            colorSecundario: $empresaStore?.colorSecundario || '#c5a059',
-                            colorFondo: $empresaStore?.colorFondo || '#f8f9ff',
-                            colorSidebar: $empresaStore?.colorSidebar || '#1a1d1e',
-                            telefono: $empresaStore?.telefono || '+591 70000000',
-                            email: $empresaStore?.email || 'contacto@firma.com',
-                            ciudad: $empresaStore?.ciudad || 'Santa Cruz, Bolivia'
+                            slug: '',
+                            nombre: '',
+                            subtitulo: 'Bufete Jurídico & Inmobiliario',
+                            eslogan: 'Defensa, Estrategia y Seguridad Jurídica',
+                            logoUrl: '',
+                            moneda: 'Bs.',
+                            colorPrimario: '#0f2942',
+                            colorSecundario: '#3b82f6',
+                            colorFondo: '#f4f7fb',
+                            colorSidebar: '#0b1622',
+                            telefono: '+591 70000000',
+                            email: '',
+                            ciudad: 'Santa Cruz, Bolivia'
                         };
+                        adminData = {
+                            nombre: '',
+                            cargo: 'Socio Director General',
+                            email: '',
+                            password: '',
+                            telefono: ''
+                        };
+                        generarPasswordSegura();
                         isDuplicarModalOpen = true;
                     }}
                     class="w-full bg-gradient-to-r from-primary to-primary/85 text-on-primary font-bold py-2.5 px-3 rounded-xl flex items-center justify-between hover:shadow-lg hover:shadow-primary/25 hover:scale-[1.02] active:scale-95 transition-all group border border-white/10 shadow-md"
@@ -232,6 +250,22 @@
                     </span>
                     <span class="text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/20 text-white font-mono font-bold">
                         Vender
+                    </span>
+                </button>
+            {:else}
+                <!-- Indicador y botón para volver a Casa Legal si se está visualizando un clon -->
+                <button 
+                    type="button"
+                    onclick={() => empresaStore.restaurarCasaLegal()}
+                    class="w-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/30 font-bold py-2 px-3 rounded-xl flex items-center justify-between text-xs transition-all shadow-sm cursor-pointer"
+                    title="Volver al portal maestro Casa Legal"
+                >
+                    <span class="flex items-center gap-1.5">
+                        <span class="material-symbols-outlined text-[18px] text-amber-300">home</span>
+                        <span>Volver a Casa Legal</span>
+                    </span>
+                    <span class="text-[9px] uppercase px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 font-mono font-bold">
+                        MASTER
                     </span>
                 </button>
             {/if}

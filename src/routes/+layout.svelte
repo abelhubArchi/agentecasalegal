@@ -7,6 +7,8 @@
     import { page } from '$app/stores';
     import { updateBrowserIcons } from '$lib/utils/imageOptimizer.js';
 
+    let { children } = $props();
+
     onMount(() => {
         authStore.init();
         empresaStore.init();
@@ -85,5 +87,5 @@
         <span class="loader"></span>
     </div>
 {:else}
-    <slot />
+    {@render children?.()}
 {/if}

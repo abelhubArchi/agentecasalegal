@@ -13,6 +13,7 @@ import {
     serverTimestamp
 } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { getTenantCollection, getTenantDoc } from './tenant.js';
 
 const CHAT_COLLECTION = 'chat_legal';
 const SECRETOS_COLLECTION = 'secretos_antiespia';
@@ -25,12 +26,12 @@ export function subscribeToMessages(userId, receptorId, callback) {
 
     // Sin orderBy para no exigir índices compuestos en Firestore y funcionar al 100% de inmediato
     const q1 = query(
-        collection(db, CHAT_COLLECTION),
+        getTenantCollection(CHAT_COLLECTION),
         where('emisorId', '==', userId)
     );
     
     const q2 = query(
-        collection(db, CHAT_COLLECTION),
+        getTenantCollection(CHAT_COLLECTION),
         where('receptorId', '==', userId)
     );
 
@@ -82,7 +83,7 @@ export async function sendMessage(texto, imageUrl, emisorId, receptorId, isPVD, 
             fechaEnvio: serverTimestamp(),
             _localTimestamp: Date.now()
         };
-        const docRef = await addDoc(collection(db, CHAT_COLLECTION), docData);
+        const docRef = await addDoc(getTenantCollection(CHAT_COLLECTION), docData);
         return { success: true, id: docRef.id, ...docData };
     } catch (error) {
         console.error("Error sending message:", error);
@@ -92,7 +93,7 @@ export async function sendMessage(texto, imageUrl, emisorId, receptorId, isPVD, 
 
 export async function markAsRead(mensajeId, isPVD, imageUrl = null, tiempoDestruccion = 2000) {
     try {
-        const docRef = doc(db, CHAT_COLLECTION, mensajeId);
+        const docRef = getTenantDoc(CHAT_COLLECTION, mensajeId);
         await updateDoc(docRef, { leido: true });
 
         // Autodestrucción si es efímero
@@ -109,7 +110,7 @@ export async function markAsRead(mensajeId, isPVD, imageUrl = null, tiempoDestru
 
 export async function deleteMessage(mensajeId, imageUrl = null) {
     try {
-        await deleteDoc(doc(db, CHAT_COLLECTION, mensajeId));
+        await deleteDoc(getTenantDoc(CHAT_COLLECTION, mensajeId));
         if (imageUrl) {
             try {
                 const pathRegex = /o\/(.*?)\?alt=/;

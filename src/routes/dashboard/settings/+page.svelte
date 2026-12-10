@@ -20,7 +20,11 @@
     } from "firebase/firestore";
     import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
     import { generarInformeGeneral } from "$lib/pdf/generador.js";
-    import { getActiveTenantId } from "$lib/firebase/tenant.js";
+    import {
+        getActiveTenantId,
+        getTenantCollection,
+        getTenantDoc,
+    } from "$lib/firebase/tenant.js";
 
     let isAdministrador = $derived(
         $authStore.profile?.nivelAcceso === "admin" ||
@@ -38,7 +42,10 @@
             tabParam &&
             ["perfil", "duplicar", "presentacion"].includes(tabParam)
         ) {
-            if (tabParam === "duplicar" && (getActiveTenantId() || !isAdministrador)) {
+            if (
+                tabParam === "duplicar" &&
+                (getActiveTenantId() || !isAdministrador)
+            ) {
                 activeSettingsTab = "perfil";
             } else if (tabParam === "presentacion" && !isAdministrador) {
                 activeSettingsTab = "perfil";
@@ -100,13 +107,18 @@
     let restoreMasterMsg = $state("");
 
     async function handleRestablecerCasaLegal() {
-        if (!confirm("¿Deseas restablecer completamente la configuración original de CASA LEGAL (nombre, subtítulo, colores verde/dorado y logo)? Esta acción asegura que el sistema maestro vuelva a su estado original.")) return;
+        if (
+            !confirm(
+                "¿Deseas restablecer completamente la configuración original de CASA LEGAL (nombre, subtítulo, colores verde/dorado y logo)? Esta acción asegura que el sistema maestro vuelva a su estado original.",
+            )
+        )
+            return;
         isRestoringMaster = true;
         try {
             await empresaStore.restablecerCasaLegalConfig();
             restoreMasterMsg = "¡Casa Legal Master restablecida correctamente!";
-            setTimeout(() => restoreMasterMsg = "", 4000);
-        } catch(e) {
+            setTimeout(() => (restoreMasterMsg = ""), 4000);
+        } catch (e) {
             console.error("Error al restablecer Casa Legal:", e);
         } finally {
             isRestoringMaster = false;
@@ -115,27 +127,22 @@
 
     let firmaConfig = $state({
         slug: "",
-        nombre: $empresaStore?.nombre || "CASA LEGAL",
-        subtitulo: $empresaStore?.subtitulo || "Firma Jurídica e Inmobiliaria",
-        eslogan:
-            $empresaStore?.eslogan ||
-            "Excelencia, Estrategia y Seguridad Jurídica",
-        logoUrl: $empresaStore?.logoUrl || "",
-        moneda: $empresaStore?.moneda || "Bs.",
-        colorPrimario: $empresaStore?.colorPrimario || "#006a39",
-        colorSecundario: $empresaStore?.colorSecundario || "#c5a059",
-        colorFondo: $empresaStore?.colorFondo || "#f8f9ff",
-        colorSidebar: $empresaStore?.colorSidebar || "#1a1d1e",
-        telefono: $empresaStore?.telefono || "+591 70000000",
-        email: $empresaStore?.email || "contacto@firma.com",
-        direccion: $empresaStore?.direccion || "Av. Principal #100, Piso 4",
-        ciudad: $empresaStore?.ciudad || "Santa Cruz, Bolivia",
-        nit: $empresaStore?.nit || "1029384756",
-        registroNotarial:
-            $empresaStore?.registroNotarial || "Reg. Forense #4892",
-        piePagina:
-            $empresaStore?.piePagina ||
-            "Sistema integral de gestión jurídica y financiera. Confidencial.",
+        nombre: "",
+        subtitulo: "Bufete Jurídico & Inmobiliario",
+        eslogan: "Defensa, Estrategia y Seguridad Jurídica",
+        logoUrl: "",
+        moneda: "Bs.",
+        colorPrimario: "#0f2942",
+        colorSecundario: "#3b82f6",
+        colorFondo: "#f4f7fb",
+        colorSidebar: "#0b1622",
+        telefono: "+591 70000000",
+        email: "",
+        direccion: "Oficina Corporativa",
+        ciudad: "Santa Cruz, Bolivia",
+        nit: "",
+        registroNotarial: "",
+        piePagina: "Sistema integral de gestión jurídica y financiera. Confidencial.",
     });
 
     let isUploadingLogo = $state(false);
@@ -147,11 +154,11 @@
 
     // Formulario del Administrador General de la Firma Duplicada
     let adminData = $state({
-        nombre: "Dr. Alejandro Torrez",
+        nombre: "",
         cargo: "Socio Director General",
-        email: "admin@torrezabogados.bo",
+        email: "",
         password: "",
-        telefono: "+591 71234567",
+        telefono: "",
     });
     let directAdminLink = $state("");
     let showPassword = $state(false);
@@ -183,11 +190,6 @@
 
     onMount(() => {
         generarPasswordSegura();
-        firmaConfig.slug = generarSlugFirma(firmaConfig.nombre);
-        if (typeof window !== "undefined") {
-            const origin = window.location.origin;
-            directAdminLink = `${origin}/${firmaConfig.slug}`;
-        }
         cargarFirmasDuplicadas();
     });
 
@@ -205,36 +207,18 @@
         setTimeout(() => (credsCopiadas = false), 2000);
     }
 
-    $effect(() => {
-        if ($empresaStore) {
-            firmaConfig.nombre = $empresaStore.nombre;
-            firmaConfig.subtitulo = $empresaStore.subtitulo;
-            firmaConfig.eslogan = $empresaStore.eslogan;
-            firmaConfig.logoUrl = $empresaStore.logoUrl;
-            firmaConfig.moneda = $empresaStore.moneda;
-            firmaConfig.colorPrimario = $empresaStore.colorPrimario;
-            firmaConfig.colorSecundario = $empresaStore.colorSecundario;
-            firmaConfig.colorFondo = $empresaStore.colorFondo;
-            firmaConfig.colorSidebar = $empresaStore.colorSidebar;
-            firmaConfig.telefono = $empresaStore.telefono;
-            firmaConfig.email = $empresaStore.email;
-            firmaConfig.direccion = $empresaStore.direccion;
-            firmaConfig.ciudad = $empresaStore.ciudad;
-            firmaConfig.nit = $empresaStore.nit;
-            firmaConfig.registroNotarial = $empresaStore.registroNotarial;
-            firmaConfig.piePagina = $empresaStore.piePagina;
-        }
-    });
-
     async function saveSettings() {
         isSaving = true;
         saved = false;
         try {
             authStore.updateProfile({
                 name: formData.name,
+                nombre: formData.name,
                 email: formData.email,
                 phone: formData.phone,
+                telefono: formData.phone,
                 title: formData.title,
+                cargo: formData.title,
                 photoURL: formData.photoURL,
                 guide: formData.guide,
             });
@@ -242,13 +226,13 @@
             const uid = $authStore.user?.uid;
             if (uid) {
                 const q = query(
-                    collection(db, "empleados"),
+                    getTenantCollection("empleados"),
                     where("authUid", "==", uid),
                 );
                 const querySnapshot = await getDocs(q);
                 if (!querySnapshot.empty) {
                     const docId = querySnapshot.docs[0].id;
-                    await updateDoc(doc(db, "empleados", docId), {
+                    await updateDoc(getTenantDoc("empleados", docId), {
                         name: formData.name,
                         nombre: formData.name,
                         email: formData.email,
@@ -259,16 +243,20 @@
                         photoURL: formData.photoURL,
                         guide: formData.guide,
                     });
-                } else {
-                    await updateDoc(doc(db, "users", uid), {
-                        name: formData.name,
-                        email: formData.email,
-                        phone: formData.phone,
-                        title: formData.title,
-                        photoURL: formData.photoURL,
-                        guide: formData.guide,
-                    });
                 }
+                
+                // Asegurar siempre respaldo de perfil en la colección users para Casa Legal Master
+                await setDoc(doc(db, "users", uid), {
+                    name: formData.name,
+                    nombre: formData.name,
+                    email: formData.email,
+                    phone: formData.phone,
+                    telefono: formData.phone,
+                    title: formData.title,
+                    cargo: formData.title,
+                    photoURL: formData.photoURL,
+                    guide: formData.guide,
+                }, { merge: true });
             }
 
             // Si es administrador general, sincronizar con la empresa para que las alertas lleguen a este correo
@@ -353,6 +341,14 @@
     }
 
     async function handleSaveFirmaConfig() {
+        if (!firmaConfig.nombre?.trim()) {
+            alert("Por favor ingresa el nombre comercial de la firma que deseas crear.");
+            return;
+        }
+        if (!adminData.nombre?.trim()) {
+            alert("Por favor ingresa el nombre del Administrador General / Titular de la nueva firma.");
+            return;
+        }
         isSavingFirma = true;
         try {
             if (!adminData.password) {
@@ -373,7 +369,7 @@
         } catch (err) {
             console.error(err);
             alert(
-                "Error al aplicar personalización: " +
+                "Error al duplicar la firma: " +
                     (err.message || "Intente de nuevo."),
             );
         } finally {
@@ -526,7 +522,9 @@
                     ? 'bg-white text-primary shadow-sm'
                     : 'text-on-surface-variant hover:text-on-surface'}"
             >
-                <span class="material-symbols-outlined text-[18px]">slideshow</span>
+                <span class="material-symbols-outlined text-[18px]"
+                    >slideshow</span
+                >
                 Presentación (Modo Jefe)
             </button>
         {/if}
@@ -872,19 +870,38 @@
             </div>
 
             {#if !getActiveTenantId() && isAdministrador}
-                <div class="glass-card rounded-2xl overflow-hidden shadow-sm mt-6 p-6 border border-primary/20 bg-primary/5">
-                    <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div
+                    class="glass-card rounded-2xl overflow-hidden shadow-sm mt-6 p-6 border border-primary/20 bg-primary/5"
+                >
+                    <div
+                        class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
+                    >
                         <div>
-                            <h3 class="text-title-md font-bold text-on-surface flex items-center gap-2">
-                                <span class="material-symbols-outlined text-primary">verified</span>
+                            <h3
+                                class="text-title-md font-bold text-on-surface flex items-center gap-2"
+                            >
+                                <span
+                                    class="material-symbols-outlined text-primary"
+                                    >verified</span
+                                >
                                 Sistema Maestro: CASA LEGAL
                             </h3>
-                            <p class="text-body-sm text-on-surface-variant mt-1">
-                                Si durante las pruebas de duplicación se modificó el nombre o estilo de Casa Legal, puedes restablecerlo a sus valores originales con un clic.
+                            <p
+                                class="text-body-sm text-on-surface-variant mt-1"
+                            >
+                                Si durante las pruebas de duplicación se
+                                modificó el nombre o estilo de Casa Legal,
+                                puedes restablecerlo a sus valores originales
+                                con un clic.
                             </p>
                             {#if restoreMasterMsg}
-                                <p class="text-sm font-bold text-primary mt-2 flex items-center gap-1">
-                                    <span class="material-symbols-outlined text-[16px]">check_circle</span>
+                                <p
+                                    class="text-sm font-bold text-primary mt-2 flex items-center gap-1"
+                                >
+                                    <span
+                                        class="material-symbols-outlined text-[16px]"
+                                        >check_circle</span
+                                    >
                                     {restoreMasterMsg}
                                 </p>
                             {/if}
@@ -896,9 +913,15 @@
                             class="px-4 py-2.5 rounded-xl font-bold bg-primary text-on-primary hover:bg-primary/90 transition-all flex items-center gap-2 shadow-sm shrink-0 cursor-pointer text-label-md"
                         >
                             {#if isRestoringMaster}
-                                <span class="material-symbols-outlined animate-spin text-[18px]">progress_activity</span>
+                                <span
+                                    class="material-symbols-outlined animate-spin text-[18px]"
+                                    >progress_activity</span
+                                >
                             {:else}
-                                <span class="material-symbols-outlined text-[18px]">restart_alt</span>
+                                <span
+                                    class="material-symbols-outlined text-[18px]"
+                                    >restart_alt</span
+                                >
                             {/if}
                             Restablecer Casa Legal
                         </button>
@@ -1553,9 +1576,9 @@
                             {:else}
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >check_circle</span
+                                    >content_copy</span
                                 >
-                                Aplicar y Guardar en este Sistema
+                                Crear Portal Duplicado para Cliente
                             {/if}
                         </button>
                     </div>

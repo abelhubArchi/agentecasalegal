@@ -9,6 +9,8 @@
     import { goto } from '$app/navigation';
     import { page } from '$app/stores';
 
+    let { children } = $props();
+
     let unsubscribeT = null;
     let unsubscribeE = null;
     let empleados = [];
@@ -35,7 +37,13 @@
             if (!latest) return;
             
             const currentEmpleado = empleados.find(e => e.authUid === $authStore.user?.uid);
-            const isAdministrador = !currentEmpleado || currentEmpleado.rol === 'Administrador';
+            const isAdministrador =
+                $authStore.profile?.nivelAcceso === 'admin' ||
+                $authStore.profile?.role === 'admin' ||
+                $authStore.profile?.rol === 'Administrador' ||
+                currentEmpleado?.rol === 'Administrador' ||
+                currentEmpleado?.nivelAcceso === 'admin' ||
+                (!$authStore.profile?.rol && !$authStore.profile?.nivelAcceso && !currentEmpleado);
             
             // Si es administrador y la transacción NO fue creada por él
             if (isAdministrador && latest.creadoPor && latest.creadoPor !== $authStore.user?.uid) {
@@ -74,7 +82,7 @@
         {/if}
         
         <main class="flex-1 overflow-y-auto {$modoCelular ? 'pb-20' : ''}">
-            <slot />
+            {@render children?.()}
         </main>
     </div>
 

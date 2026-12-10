@@ -330,7 +330,6 @@
         box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.1);
     }
 
-    .input-wrapper input:focus + .input-icon,
     .input-wrapper:focus-within .input-icon {
         color: var(--primary-blue);
     }
@@ -343,65 +342,12 @@
         margin-top: 0.5rem;
     }
 
-    /* Dividers */
-    .divider {
-        display: flex;
-        align-items: center;
-        width: 100%;
-        margin: 2rem 0;
-    }
-
-    .divider::before,
-    .divider::after {
-        content: '';
-        flex: 1;
-        height: 1px;
-        background: linear-gradient(to right, transparent, #e5e7eb, transparent);
-    }
-
-    .divider span {
-        padding: 0 1rem;
-        font-size: 0.75rem;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-        color: var(--text-muted);
-        font-weight: 600;
-    }
-
-    /* Google Button */
-    .google-btn {
-        background: var(--pure-white);
-        border: 1px solid #d1d5db;
-        color: var(--text-main);
-    }
-
-    .google-btn:hover:not(:disabled) {
-        background: #f9fafb;
-        border-color: #9ca3af;
-    }
-
     /* Footer Toggle */
     .toggle-mode {
         margin-top: 2rem;
         font-size: 0.875rem;
         color: var(--text-muted);
         text-align: center;
-    }
-
-    .link-btn {
-        background: none;
-        border: none;
-        color: var(--primary-blue);
-        cursor: pointer;
-        font-weight: 600;
-        font-size: inherit;
-        padding: 0 0.25rem;
-        transition: color 0.2s ease;
-    }
-
-    .link-btn:hover {
-        color: var(--primary-blue-hover);
-        text-decoration: underline;
     }
 
     /* Small Loader */

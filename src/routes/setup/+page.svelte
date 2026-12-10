@@ -2,8 +2,10 @@
     import { authStore } from '$lib/stores/auth.js';
     import { db, doc, setDoc } from '$lib/firebase/client.js';
     import { goto } from '$app/navigation';
+    import zeusImg from '$lib/assets/zeus.jfif';
+    import freyaImg from '$lib/assets/freya.webp';
 
-    let isSaving = false;
+    let isSaving = $state(false);
 
     async function selectGuide(guideName) {
         if (isSaving || !$authStore.user) return;
@@ -35,10 +37,10 @@
 
     <div class="cards-grid">
         <!-- Zeus Card -->
-        <button class="glass-panel guide-card zeus" on:click={() => selectGuide('Zeus')} disabled={isSaving}>
+        <button class="glass-panel guide-card zeus" onclick={() => selectGuide('Zeus')} disabled={isSaving}>
             <div class="glow-bg"></div>
             <div class="image-wrapper">
-                <img src="/src/lib/assets/zeus.jfif" alt="Zeus" />
+                <img src={zeusImg} alt="Zeus" />
             </div>
             <h2>Zeus</h2>
             <p class="description">Autoridad, estrategia y visión global. Ideal para litigios complejos y dirección general.</p>
@@ -50,10 +52,10 @@
         </button>
 
         <!-- Freya Card -->
-        <button class="glass-panel guide-card freya" on:click={() => selectGuide('Freya')} disabled={isSaving}>
+        <button class="glass-panel guide-card freya" onclick={() => selectGuide('Freya')} disabled={isSaving}>
             <div class="glow-bg"></div>
             <div class="image-wrapper">
-                <img src="/src/lib/assets/freya.webp" alt="Freya" />
+                <img src={freyaImg} alt="Freya" />
             </div>
             <h2>Freya</h2>
             <p class="description">Sabiduría, análisis detallado y mediación. Excelente para negociaciones y revisión de contratos.</p>

@@ -82,7 +82,6 @@
     onMount(async () => {
         window.addEventListener('blur', handleBlur);
         window.addEventListener('focus', handleFocus);
-        document.addEventListener('contextmenu', e => e.preventDefault());
 
         try {
             const docData = await obtenerSecretoPorId(secretoId);
@@ -178,7 +177,9 @@
     <meta name="robots" content="noindex, nofollow" />
 </svelte:head>
 
-<div class="min-h-screen w-full bg-[#f8f9fa] text-[#1a1d1e] font-sans flex flex-col justify-between p-4 sm:p-6 md:p-10 select-none relative" oncontextmenu={(e) => e.preventDefault()}>
+<svelte:document oncontextmenu={(e) => e.preventDefault()} />
+
+<div class="min-h-screen w-full bg-[#f8f9fa] text-[#1a1d1e] font-sans flex flex-col justify-between p-4 sm:p-6 md:p-10 select-none relative">
     
     <!-- Top Decorative Line -->
     <div class="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-[#006a39] via-[#c5a059] to-[#006a39]"></div>

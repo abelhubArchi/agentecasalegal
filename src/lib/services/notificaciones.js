@@ -1,4 +1,5 @@
 import { db } from '$lib/firebase/client.js';
+import { getTenantCollection, getTenantDoc } from '$lib/firebase/tenant.js';
 import { 
     collection, 
     addDoc, 
@@ -65,7 +66,7 @@ export async function registrarNotificacionEnSistema({
             _localTime: Date.now()
         };
 
-        const docRef = await addDoc(collection(db, NOTIFICACIONES_COLLECTION), notifData);
+        const docRef = await addDoc(getTenantCollection(NOTIFICACIONES_COLLECTION), notifData);
 
         // Si el navegador tiene permiso de notificaciones push, disparar de inmediato
         if (typeof window !== 'undefined' && "Notification" in window && Notification.permission === "granted") {
@@ -452,7 +453,7 @@ export function subscribeToNotificaciones(userId, userEmail, callback) {
     if (!userId && !userEmail) return () => {};
 
     const q = query(
-        collection(db, NOTIFICACIONES_COLLECTION)
+        getTenantCollection(NOTIFICACIONES_COLLECTION)
     );
 
     return onSnapshot(q, (snapshot) => {
@@ -476,7 +477,7 @@ export function subscribeToNotificaciones(userId, userEmail, callback) {
  */
 export async function marcarNotificacionLeida(notifId) {
     try {
-        const docRef = doc(db, NOTIFICACIONES_COLLECTION, notifId);
+        const docRef = getTenantDoc(NOTIFICACIONES_COLLECTION, notifId);
         await updateDoc(docRef, { leido: true });
     } catch (e) {
         console.error("Error al marcar notificación leída:", e);

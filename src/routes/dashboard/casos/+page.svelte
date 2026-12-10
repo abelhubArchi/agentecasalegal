@@ -25,7 +25,14 @@
 
     // Computed Roles
     let currentEmpleado = $derived(empleados.find(e => e.authUid === $authStore.user?.uid));
-    let isAdministrador = $derived($authStore.profile?.nivelAcceso === 'admin' || $authStore.profile?.role === 'admin' || (!currentEmpleado || currentEmpleado.rol === 'Administrador'));
+    let isAdministrador = $derived(
+        $authStore.profile?.nivelAcceso === 'admin' ||
+        $authStore.profile?.role === 'admin' ||
+        $authStore.profile?.rol === 'Administrador' ||
+        currentEmpleado?.rol === 'Administrador' ||
+        currentEmpleado?.nivelAcceso === 'admin' ||
+        (!$authStore.profile?.rol && !$authStore.profile?.nivelAcceso && !currentEmpleado)
+    );
 
     // Computed
     let columnas = $state(['Pendiente Docs', 'En Proceso', 'Adentro', 'Finalizado']);
@@ -869,8 +876,6 @@
 {/if}
 
 <style>
-    .hide-scrollbar::-webkit-scrollbar { display: none; }
-    .hide-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
     .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
     .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
     .animation-slide-in {

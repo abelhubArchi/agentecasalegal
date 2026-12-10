@@ -12,9 +12,17 @@
         solicitarPermisoPush, 
         abrirEnGmail 
     } from '$lib/services/notificaciones.js';
+    import { getActiveTenantId } from '$lib/firebase/tenant.js';
+    import { empresaStore } from '$lib/stores/empresa.js';
 
     // For the UI we can just take the first letter if no photo, or provide a default
-    let userName = $derived($authStore.profile?.name || $authStore.user?.email || 'Usuario');
+    let isAdmin = $derived(
+        $authStore.profile?.role === 'admin' ||
+        $authStore.profile?.nivelAcceso === 'admin' ||
+        $authStore.profile?.rol === 'Administrador' ||
+        (!$authStore.profile?.rol && !$authStore.profile?.nivelAcceso)
+    );
+    let userName = $derived($authStore.profile?.name || $authStore.profile?.nombre || $authStore.user?.displayName || $authStore.user?.email || 'Usuario');
     let userRole = $derived($authStore.profile?.guide ? `Guía: ${$authStore.profile.guide}` : 'Abogado');
     let userPhoto = $derived($authStore.profile?.photoURL || 'https://www.gravatar.com/avatar/00000000000000000000000000000000?d=mp&f=y');
 
@@ -109,7 +117,8 @@
     function timeAgo(dateInput) {
         if (!dateInput) return '';
         const d = dateInput.toDate ? dateInput.toDate() : new Date(dateInput);
-        const diffMs = new Date() - d;
+        if (isNaN(d.getTime())) return '';
+        const diffMs = Date.now() - d.getTime();
         const diffMins = Math.floor(diffMs / 60000);
         if (diffMins < 1) return 'Hace un momento';
         if (diffMins < 60) return `Hace ${diffMins} min`;
@@ -121,6 +130,7 @@
     function formatDateStr(dateInput) {
         if (!dateInput) return '';
         const d = dateInput.toDate ? dateInput.toDate() : new Date(dateInput);
+        if (isNaN(d.getTime())) return '';
         return d.toLocaleDateString('es-MX', {weekday: 'short', day: '2-digit', month: 'short', hour:'2-digit', minute:'2-digit'});
     }
 
@@ -157,10 +167,27 @@
     </div>
     
     <div class="flex items-center gap-lg">
-        <a href="/presentacion" class="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#c5a059]/60 bg-[#006a39]/10 hover:bg-[#006a39]/20 text-[#006a39] font-bold text-label-sm transition-all" title="Modo Jefe — Presentación a Pantalla Completa">
-            <span class="material-symbols-outlined text-[18px] text-[#c5a059]">co_present</span>
-            <span>Modo Jefe</span>
-        </a>
+        {#if getActiveTenantId()}
+            <div class="hidden sm:flex items-center gap-2 px-3 py-1 bg-amber-500/10 border border-amber-500/30 rounded-full text-amber-800 text-xs font-bold shadow-xs">
+                <span class="material-symbols-outlined text-[16px] text-amber-600">domain</span>
+                <span class="truncate max-w-[150px]">Firma: {getActiveTenantId()}</span>
+                <button 
+                    type="button" 
+                    onclick={() => empresaStore.restaurarCasaLegal()}
+                    class="ml-1 text-[11px] underline text-primary hover:text-primary-dark font-extrabold cursor-pointer"
+                    title="Restablecer y volver a Casa Legal Master"
+                >
+                    Volver a Casa Legal
+                </button>
+            </div>
+        {/if}
+
+        {#if isAdmin}
+            <a href="/presentacion" class="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#c5a059]/60 bg-[#006a39]/10 hover:bg-[#006a39]/20 text-[#006a39] font-bold text-label-sm transition-all" title="Modo Jefe — Presentación a Pantalla Completa">
+                <span class="material-symbols-outlined text-[18px] text-[#c5a059]">co_present</span>
+                <span>Modo Jefe</span>
+            </a>
+        {/if}
 
         <div class="flex items-center gap-md relative">
             <!-- Notifications Bell -->

@@ -263,17 +263,28 @@ export function subscribeToCasosArchivados(callback) {
 }
 
 /**
- * Archiva todos los trámites con estado 'Finalizado' hasta la fecha/hora de corte del cierre de caja
+ * Archiva todos los trámites con estado 'Finalizado' hasta la fecha/hora de corte del cierre de caja,
+ * opcionalmente filtrados por el abogado o empleado encargado (para cierres de caja individuales).
  */
-export async function archivarCasosFinalizadosPorFecha(fechaCorte = new Date(), cierreId = null) {
+export async function archivarCasosFinalizadosPorFecha(fechaCorte = new Date(), cierreId = null, abogadoEncargadoUid = null) {
     try {
         const dateObj = fechaCorte instanceof Date ? fechaCorte : new Date(fechaCorte);
         const snapshot = await getDocs(getTenantCollection(CASOS_COLLECTION));
         const archivados = [];
 
+        const targetUids = Array.isArray(abogadoEncargadoUid)
+            ? abogadoEncargadoUid.filter(Boolean)
+            : (abogadoEncargadoUid && abogadoEncargadoUid !== 'todos' ? [abogadoEncargadoUid] : null);
+
         for (const docSnap of snapshot.docs) {
             const data = docSnap.data();
             if (data.estado === 'Finalizado' && !data.archivado) {
+                // Si es cierre individual, solo archivar trámites de este abogado/empleado
+                if (targetUids && targetUids.length > 0) {
+                    const match = targetUids.includes(data.abogadoEncargado) || targetUids.includes(data.creadoPor);
+                    if (!match) continue;
+                }
+
                 let fechaCaso = data.fechaCreacion?.toDate ? data.fechaCreacion.toDate() : (data.fechaCreacion ? new Date(data.fechaCreacion) : new Date(0));
                 
                 if (fechaCaso <= dateObj || isNaN(dateObj.getTime())) {

@@ -1,11 +1,15 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import { db } from '$lib/firebase/client.js';
-import { collection, getDocs, query, orderBy } from 'firebase/firestore';
+import { getDocs, query, orderBy } from 'firebase/firestore';
+import { getTenantCollection } from '$lib/firebase/tenant.js';
+import { get } from 'svelte/store';
+import { empresaStore } from '$lib/stores/empresa.js';
 import logoUrl from '$lib/assets/logo.webp';
 
 export async function generarInformeGeneral(options = {}) {
     const { start, end } = options;
+    const empresa = get(empresaStore) || {};
+    const nombreFirma = empresa.nombre || 'Casa Legal';
 
     try {
         const doc = new jsPDF();
@@ -13,9 +17,9 @@ export async function generarInformeGeneral(options = {}) {
         // Header
         doc.setFontSize(18);
         doc.setTextColor(40);
-        let title = "Informe General - Casa Legal";
+        let title = `Informe General - ${nombreFirma}`;
         if (start && end) {
-            title = `Informe: ${start.toLocaleDateString('es-BO')} - ${end.toLocaleDateString('es-BO')}`;
+            title = `Informe ${nombreFirma}: ${start.toLocaleDateString('es-BO')} - ${end.toLocaleDateString('es-BO')}`;
         }
         doc.text(title, 14, 22);
         
@@ -28,7 +32,7 @@ export async function generarInformeGeneral(options = {}) {
 
         // Fetch Data
         // 1. Clientes
-        const clientesSnap = await getDocs(query(collection(db, 'clientes'), orderBy('fechaRegistro', 'desc')));
+        const clientesSnap = await getDocs(query(getTenantCollection('clientes'), orderBy('fechaRegistro', 'desc')));
         let clientesData = [];
         clientesSnap.forEach(snap => {
             const data = snap.data();
@@ -36,7 +40,7 @@ export async function generarInformeGeneral(options = {}) {
                 const d = data.fechaRegistro.toDate ? data.fechaRegistro.toDate() : new Date(data.fechaRegistro);
                 if (start && end && (d < start || d > end)) return;
             }
-            clientesData.push([data.nombreCompleto, data.estado || 'Activo', data.telefono || '-', data.tramiteTitulo || 'Ninguno']);
+            clientesData.push([data.nombreCompleto || '-', data.estado || 'Activo', data.telefono || '-', data.tramiteTitulo || 'Ninguno']);
         });
 
         if (clientesData.length > 0) {
@@ -51,11 +55,11 @@ export async function generarInformeGeneral(options = {}) {
                 theme: 'striped',
                 headStyles: { fillColor: [41, 128, 185] },
             });
-            startY = doc.lastAutoTable.finalY + 15;
+            startY = (doc.lastAutoTable?.finalY || startY) + 15;
         }
 
         // 2. Casos / Trámites
-        const casosSnap = await getDocs(query(collection(db, 'casos'), orderBy('fechaCreacion', 'desc')));
+        const casosSnap = await getDocs(query(getTenantCollection('casos'), orderBy('fechaCreacion', 'desc')));
         let casosData = [];
         casosSnap.forEach(snap => {
             const data = snap.data();
@@ -63,7 +67,7 @@ export async function generarInformeGeneral(options = {}) {
                 const d = data.fechaCreacion.toDate ? data.fechaCreacion.toDate() : new Date(data.fechaCreacion);
                 if (start && end && (d < start || d > end)) return;
             }
-            casosData.push([data.numeroTramite || '-', data.titulo, data.clienteNombre, data.estado || 'Pendiente', data.montoAcordado ? `Bs. ${data.montoAcordado}` : '-']);
+            casosData.push([data.numeroTramite || '-', data.titulo || '-', data.clienteNombre || '-', data.estado || 'Pendiente', data.montoAcordado ? `Bs. ${data.montoAcordado}` : '-']);
         });
 
         if (casosData.length > 0) {
@@ -81,11 +85,11 @@ export async function generarInformeGeneral(options = {}) {
                 theme: 'striped',
                 headStyles: { fillColor: [39, 174, 96] },
             });
-            startY = doc.lastAutoTable.finalY + 15;
+            startY = (doc.lastAutoTable?.finalY || startY) + 15;
         }
         
         // 3. Finanzas (Transacciones)
-        const transSnap = await getDocs(query(collection(db, 'transacciones'), orderBy('fechaHora', 'desc')));
+        const transSnap = await getDocs(query(getTenantCollection('transacciones'), orderBy('fechaHora', 'desc')));
         let transData = [];
         let totalIngresos = 0;
         let totalEgresos = 0;
@@ -102,7 +106,7 @@ export async function generarInformeGeneral(options = {}) {
             if (data.tipo === 'Ingreso') totalIngresos += monto;
             else if (data.tipo === 'Egreso') totalEgresos += monto;
             
-            transData.push([fecha, data.tipo, data.categoria || '-', `Bs. ${monto.toLocaleString('es-BO')}`]);
+            transData.push([fecha, data.tipo || '-', data.categoria || '-', `Bs. ${monto.toLocaleString('es-BO')}`]);
         });
         
         // Solo mostramos los últimos 20 para no hacer el reporte tan largo
@@ -130,10 +134,11 @@ export async function generarInformeGeneral(options = {}) {
                 theme: 'striped',
                 headStyles: { fillColor: [243, 156, 18] },
             });
-            startY = doc.lastAutoTable.finalY + 15;
+            startY = (doc.lastAutoTable?.finalY || startY) + 15;
         }
 
-        doc.save(`Informe_General_CasaLegal_${Date.now()}.pdf`);
+        const safeSlug = nombreFirma.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        doc.save(`Informe_General_${safeSlug}_${Date.now()}.pdf`);
         return true;
     } catch (error) {
         console.error("Error generando PDF:", error);
@@ -149,6 +154,10 @@ export async function generarFacturaPago(pagoData) {
             format: 'a5' // A5 size is good for receipts
         });
 
+        const empresaActiva = get(empresaStore) || {};
+        const nombreRecibo = empresaActiva.nombre || 'CASA LEGAL';
+        const logoRecibo = empresaActiva.logoUrl || logoUrl;
+
         // Header info
         doc.setFontSize(14);
         doc.setTextColor(0, 0, 0);
@@ -156,7 +165,8 @@ export async function generarFacturaPago(pagoData) {
 
         try {
             const img = new Image();
-            img.src = logoUrl;
+            img.crossOrigin = 'anonymous';
+            img.src = logoRecibo;
             await new Promise((resolve, reject) => {
                 img.onload = resolve;
                 img.onerror = reject;
@@ -174,7 +184,7 @@ export async function generarFacturaPago(pagoData) {
         } catch (e) {
             console.warn("Could not load logo:", e);
             doc.setFontSize(16);
-            doc.text("CASA LEGAL", 14, 20);
+            doc.text(nombreRecibo.toUpperCase(), 14, 20);
         }
 
         doc.setFontSize(10);
@@ -207,7 +217,8 @@ export async function generarFacturaPago(pagoData) {
         doc.setTextColor(150);
         doc.text("Gracias por su preferencia.", 14, yPosForTotal + 30);
 
-        doc.save(`Recibo_CASA_LEGAL_${pagoData.id || Date.now()}.pdf`);
+        const cleanSlugRecibo = nombreRecibo.toLowerCase().replace(/[^a-z0-9]/g, '_');
+        doc.save(`Recibo_${cleanSlugRecibo}_${pagoData.id || Date.now()}.pdf`);
         return true;
     } catch (error) {
         console.error("Error al generar factura:", error);
@@ -261,7 +272,8 @@ export async function generarPdfCierreCaja(cierre, empresa = {}) {
         doc.setFontSize(8);
         doc.setTextColor(130, 100, 40);
         doc.setFont('helvetica', 'bold');
-        doc.text("ACTA OFICIAL DE CORTE", 163, 27, { align: 'center' });
+        const tipoTitulo = cierre.tipoCierre === 'INDIVIDUAL' ? 'ACTA DE CORTE INDIVIDUAL' : 'ACTA OFICIAL DE CORTE';
+        doc.text(tipoTitulo, 163, 27, { align: 'center' });
         doc.setFontSize(12);
         doc.setTextColor(20, 20, 20);
         doc.text(cierre.folio || 'CORTE-001', 163, 34, { align: 'center' });
@@ -280,14 +292,23 @@ export async function generarPdfCierreCaja(cierre, empresa = {}) {
         doc.setFontSize(9);
         doc.setTextColor(60, 60, 60);
         doc.setFont('helvetica', 'bold');
-        doc.text("Responsable de Cierre:", 14, 52);
+        doc.text("Responsable de Cierre:", 14, 51);
         doc.setFont('helvetica', 'normal');
-        doc.text(`${cierre.cerradoPorNombre || 'Administrador General'} (${cierre.cerradoPorEmail || 'admin'})`, 52, 52);
+        doc.text(`${cierre.cerradoPorNombre || 'Administrador General'} (${cierre.cerradoPorEmail || 'admin'})`, 52, 51);
+
+        if (cierre.tipoCierre === 'INDIVIDUAL' && cierre.empleadoObjetivoNombre) {
+            doc.setFont('helvetica', 'bold');
+            doc.text("Caja Liquidada:", 14, 55.5);
+            doc.setFont('helvetica', 'normal');
+            doc.setTextColor(0, 80, 40);
+            doc.text(`${cierre.empleadoObjetivoNombre} (Saldo en ceros)`, 52, 55.5);
+        }
 
         doc.setFont('helvetica', 'bold');
-        doc.text("Estatus del Cierre:", 130, 52);
+        doc.setTextColor(60, 60, 60);
+        doc.text("Estatus del Cierre:", 130, 51);
         doc.setTextColor(0, 120, 60);
-        doc.text("LIQUIDADO Y CUENTAS EN CERO", 160, 52);
+        doc.text("LIQUIDADO Y CUENTAS EN CERO", 160, 51);
 
         // 3 Tarjetas Grandes de Resumen Financiero
         const tarjetaY = 57;
@@ -453,6 +474,229 @@ export async function generarPdfCierreCaja(cierre, empresa = {}) {
         return true;
     } catch (e) {
         console.error("Error al generar PDF de cierre:", e);
+        throw e;
+    }
+}
+
+/**
+ * Genera el Acta Oficial de Historial Acumulado de un Empleado / Abogado
+ * Detallando todos sus ingresos (incluyendo Capital) y egresos a lo largo de su trayectoria.
+ */
+export async function generarActaHistorialEmpleado({
+    empleado,
+    transacciones = [],
+    totales = {},
+    empresaConfig = null
+}) {
+    try {
+        const doc = new jsPDF();
+        const empresa = empresaConfig || {};
+        const nombreFirma = empresa.nombre || 'CASA LEGAL';
+        const moneda = empresa.moneda || 'Bs.';
+        const nombreEmp = empleado?.nombre ? (empleado.nombre + (empleado.apellidos ? ` ${empleado.apellidos}` : '')) : 'Colaborador';
+        const cargoEmp = empleado?.cargo || empleado?.rol || 'Abogado / Personal';
+
+        // Intentar cargar logo oficial si existe
+        if (empresa.logoUrl) {
+            try {
+                const base64 = await fetchImageAsBase64(empresa.logoUrl);
+                if (base64) {
+                    doc.addImage(base64, 'PNG', 14, 10, 20, 20);
+                }
+            } catch(e) {}
+        }
+
+        // Membrete
+        const headerX = empresa.logoUrl ? 38 : 14;
+        doc.setFontSize(14);
+        doc.setTextColor(0, 106, 57);
+        doc.setFont('helvetica', 'bold');
+        doc.text(nombreFirma.toUpperCase(), headerX, 17);
+
+        doc.setFontSize(8);
+        doc.setTextColor(120, 120, 120);
+        doc.setFont('helvetica', 'normal');
+        doc.text(empresa.subtitulo || 'Firma Jurídica e Inmobiliaria', headerX, 22);
+        doc.text(`Tel: ${empresa.telefono || '+591 70000000'} | Email: ${empresa.email || 'contacto@firma.bo'}`, headerX, 26);
+
+        // Título del Acta
+        doc.setFontSize(13);
+        doc.setTextColor(20, 20, 20);
+        doc.setFont('helvetica', 'bold');
+        doc.text("HISTORIAL FINANCIERO ACUMULADO DEL COLABORADOR", 14, 38);
+
+        doc.setFontSize(8.5);
+        doc.setTextColor(90, 90, 90);
+        doc.setFont('helvetica', 'normal');
+        const hoy = new Date();
+        doc.text(`Fecha de Emisión: ${hoy.toLocaleDateString('es-BO')} a las ${hoy.toLocaleTimeString('es-BO', { hour: '2-digit', minute: '2-digit' })}`, 14, 43);
+
+        // Línea divisoria
+        doc.setDrawColor(210, 215, 220);
+        doc.line(14, 46, 196, 46);
+
+        // Ficha del Empleado
+        doc.setFillColor(248, 250, 252);
+        doc.roundedRect(14, 49, 182, 17, 2, 2, 'F');
+        doc.setFontSize(9);
+        doc.setTextColor(40, 40, 40);
+        doc.setFont('helvetica', 'bold');
+        doc.text("Colaborador:", 18, 55);
+        doc.setFont('helvetica', 'normal');
+        doc.text(`${nombreEmp} (${cargoEmp})`, 48, 55);
+
+        doc.setFont('helvetica', 'bold');
+        doc.text("Email / ID:", 18, 61);
+        doc.setFont('helvetica', 'normal');
+        doc.text(`${empleado?.email || 'N/A'} | ID: ${empleado?.id || 'N/A'}`, 48, 61);
+
+        doc.setFont('helvetica', 'bold');
+        doc.text("Estado:", 140, 55);
+        doc.setTextColor(0, 120, 60);
+        doc.text(`${empleado?.estado || 'Activo'}`, 155, 55);
+
+        // Tarjetas Resumen (Totales Acumulados)
+        const tY = 70;
+        const tW = 43;
+        const tH = 19;
+
+        // Tarjeta 1: Total Ingresos (incluyendo Capital)
+        doc.setFillColor(240, 253, 244);
+        doc.setDrawColor(187, 247, 208);
+        doc.roundedRect(14, tY, tW, tH, 2, 2, 'FD');
+        doc.setFontSize(7.5);
+        doc.setTextColor(22, 101, 52);
+        doc.setFont('helvetica', 'bold');
+        doc.text("INGRESOS TOTALES", 17, tY + 5.5);
+        doc.setFontSize(11);
+        doc.text(`${moneda} ${(totales.totalIngresos || 0).toLocaleString('es-BO', { minimumFractionDigits: 2 })}`, 17, tY + 14);
+
+        // Tarjeta 2: Capital Recibido
+        doc.setFillColor(254, 243, 199);
+        doc.setDrawColor(253, 230, 138);
+        doc.roundedRect(60, tY, tW, tH, 2, 2, 'FD');
+        doc.setFontSize(7.5);
+        doc.setTextColor(146, 64, 14);
+        doc.setFont('helvetica', 'bold');
+        doc.text("CAPITAL CONTABILIZADO", 63, tY + 5.5);
+        doc.setFontSize(11);
+        doc.text(`${moneda} ${(totales.ingresosCapital || 0).toLocaleString('es-BO', { minimumFractionDigits: 2 })}`, 63, tY + 14);
+
+        // Tarjeta 3: Egresos Totales
+        doc.setFillColor(254, 242, 242);
+        doc.setDrawColor(254, 202, 202);
+        doc.roundedRect(106, tY, tW, tH, 2, 2, 'FD');
+        doc.setFontSize(7.5);
+        doc.setTextColor(153, 27, 27);
+        doc.setFont('helvetica', 'bold');
+        doc.text("EGRESOS / GASTOS", 109, tY + 5.5);
+        doc.setFontSize(11);
+        doc.text(`${moneda} ${(totales.totalEgresos || 0).toLocaleString('es-BO', { minimumFractionDigits: 2 })}`, 109, tY + 14);
+
+        // Tarjeta 4: Balance Acumulado
+        const bal = totales.balance !== undefined ? totales.balance : ((totales.totalIngresos || 0) - (totales.totalEgresos || 0));
+        doc.setFillColor(bal >= 0 ? 236 : 254, bal >= 0 ? 253 : 242, bal >= 0 ? 245 : 242);
+        doc.setDrawColor(bal >= 0 ? 167 : 254, bal >= 0 ? 243 : 202, bal >= 0 ? 208 : 202);
+        doc.roundedRect(152, tY, tW, tH, 2, 2, 'FD');
+        doc.setFontSize(7.5);
+        doc.setTextColor(bal >= 0 ? 4 : 153, bal >= 0 ? 120 : 27, bal >= 0 ? 87 : 27);
+        doc.setFont('helvetica', 'bold');
+        doc.text("BALANCE ACUMULADO", 155, tY + 5.5);
+        doc.setFontSize(11);
+        doc.text(`${moneda} ${bal.toLocaleString('es-BO', { minimumFractionDigits: 2 })}`, 155, tY + 14);
+
+        // Tabla de Movimientos
+        let tableY = tY + tH + 8;
+        doc.setFontSize(10);
+        doc.setTextColor(15, 35, 25);
+        doc.setFont('helvetica', 'bold');
+        doc.text(`Detalle de Movimientos Registrados (${transacciones.length} operaciones)`, 14, tableY);
+
+        const rows = transacciones.map(t => {
+            const fecha = t.fechaParsed ? t.fechaParsed.toLocaleDateString('es-BO') : (t.fechaHora?.toDate ? t.fechaHora.toDate().toLocaleDateString('es-BO') : (t.fechaHora ? new Date(t.fechaHora).toLocaleDateString('es-BO') : '-'));
+            const esCap = t.categoria === 'Capital' || t.esCapital === true;
+            const catLabel = esCap ? 'Capital (Aporte)' : (t.categoria || 'General');
+            const signo = t.tipo === 'Ingreso' ? '+' : '-';
+            const montoStr = `${signo} ${moneda} ${(Number(t.monto) || 0).toLocaleString('es-BO', { minimumFractionDigits: 2 })}`;
+            const estadoCierre = t.cerrado ? 'Cerrado' : 'Abierto';
+            return [
+                fecha,
+                t.tipo || 'Movimiento',
+                catLabel,
+                t.concepto || '-',
+                estadoCierre,
+                montoStr
+            ];
+        });
+
+        autoTable(doc, {
+            startY: tableY + 4,
+            head: [['Fecha', 'Tipo', 'Categoría', 'Concepto', 'Turno', 'Monto']],
+            body: rows,
+            theme: 'grid',
+            headStyles: { fillColor: [0, 106, 57], textColor: 255, fontStyle: 'bold', fontSize: 8 },
+            bodyStyles: { fontSize: 7.5, textColor: 40 },
+            columnStyles: {
+                0: { cellWidth: 20 },
+                1: { cellWidth: 20, fontStyle: 'bold' },
+                2: { cellWidth: 32 },
+                3: { cellWidth: 62 },
+                4: { cellWidth: 18, halign: 'center' },
+                5: { cellWidth: 30, halign: 'right', fontStyle: 'bold' }
+            },
+            didParseCell: function(data) {
+                if (data.section === 'body') {
+                    const tipo = data.row.raw[1];
+                    const cat = data.row.raw[2];
+                    if (data.column.index === 1 || data.column.index === 5) {
+                        if (tipo === 'Ingreso') {
+                            if (cat && cat.includes('Capital')) {
+                                data.cell.styles.textColor = [180, 83, 9]; // Amber
+                            } else {
+                                data.cell.styles.textColor = [22, 101, 52]; // Verde
+                            }
+                        } else {
+                            data.cell.styles.textColor = [185, 28, 28]; // Rojo
+                        }
+                    }
+                }
+            }
+        });
+
+        let curY = doc.lastAutoTable.finalY + 12;
+        if (curY > 245) {
+            doc.addPage();
+            curY = 30;
+        }
+
+        // Firmas de Conformidad
+        const firmaY = curY + 15;
+        doc.setDrawColor(120, 120, 120);
+        doc.line(25, firmaY, 85, firmaY);
+        doc.line(125, firmaY, 185, firmaY);
+
+        doc.setFontSize(8);
+        doc.setTextColor(60, 60, 60);
+        doc.setFont('helvetica', 'bold');
+        doc.text(`${nombreEmp.toUpperCase()}`, 55, firmaY + 5, { align: 'center' });
+        doc.setFont('helvetica', 'normal');
+        doc.text(`${cargoEmp} — Titular de Cuenta`, 55, firmaY + 9, { align: 'center' });
+
+        doc.setFont('helvetica', 'bold');
+        doc.text("ADMINISTRACIÓN GENERAL", 155, firmaY + 5, { align: 'center' });
+        doc.setFont('helvetica', 'normal');
+        doc.text("Revisado y Validado Conforme", 155, firmaY + 9, { align: 'center' });
+
+        // Pie de página
+        doc.setFontSize(7.5);
+        doc.setTextColor(140, 140, 140);
+        doc.text(`${empresa.piePagina || 'Documento Oficial de Auditoría'} — Generado por el Sistema Contable — ${nombreFirma}`, 105, 290, { align: 'center' });
+
+        const cleanName = (nombreEmp || 'empleado').toLowerCase().replace(/[^a-z0-9]/g, '_');
+        doc.save(`Historial_Acumulado_${cleanName}_${Date.now()}.pdf`);
+        return true;
+    } catch (e) {
+        console.error("Error al generar PDF de historial acumulado:", e);
         throw e;
     }
 }

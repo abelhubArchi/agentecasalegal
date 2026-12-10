@@ -151,12 +151,12 @@
                     
                     <div class="w-16 h-16 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center text-[24px] font-bold mb-md overflow-hidden shadow-sm">
                         {#if emp.photoURL}
-                            <img src={emp.photoURL} alt={emp.nombre} class="w-full h-full object-cover">
+                            <img src={emp.photoURL} alt={emp.nombre || 'Empleado'} class="w-full h-full object-cover">
                         {:else}
-                            {emp.nombre.charAt(0)}{emp.apellidos.charAt(0)}
+                            {(emp.nombre || 'U').charAt(0)}{(emp.apellidos || '').charAt(0)}
                         {/if}
                     </div>
-                    <h3 class="font-bold text-headline-md">{emp.nombre} {emp.apellidos}</h3>
+                    <h3 class="font-bold text-headline-md">{emp.nombre || 'Usuario'} {emp.apellidos || ''}</h3>
                     <div class="flex gap-2 mt-xs">
                         <p class="text-secondary font-bold text-label-sm px-sm py-[2px] bg-secondary-container/30 rounded-full">{emp.rol}</p>
                         <p class="text-primary font-bold text-label-sm px-sm py-[2px] bg-primary/10 rounded-full">{emp.nivelAcceso === 'admin' ? 'Admin. General' : 'Colaborador'}</p>

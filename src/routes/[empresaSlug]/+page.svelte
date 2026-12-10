@@ -37,7 +37,7 @@
                 const data = await empresaStore.cargarFirmaPorSlug(empresaSlug);
                 if (data) {
                     firma = data;
-                    setActiveTenantId(empresaSlug);
+                    // IMPORTANTE: NO activar el tenant en localStorage antes del login para no secuestrar Casa Legal
                     if (data.logoUrl) {
                         updateBrowserIcons(data.logoUrl);
                     }
@@ -150,7 +150,7 @@
                         empresaNombre: firma?.nombre || empresaSlug,
                         estado: 'Activo'
                     };
-                    await setDoc(doc(db, 'empleados', `admin_${cleanSlugId}`), adminDocData, { merge: true });
+                    // Aislamiento Multi-Tenant: Guardar únicamente en la subcolección de esta firma, jamás en root empleados
                     await setDoc(doc(db, 'firmas_duplicadas', empresaSlug, 'empleados', 'admin_principal'), adminDocData, { merge: true });
                 } catch(docErr) {
                     console.warn("No se pudo escribir perfil en empleados:", docErr);
@@ -417,7 +417,10 @@
             <!-- Footer Informativo -->
             <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
                 <span>Moneda: <strong class="text-slate-700">{firma.moneda || 'Bs.'}</strong></span>
-                <span class="font-mono">ID: {firma.slug || empresaSlug}</span>
+                <a href="/" class="hover:text-emerald-700 font-bold transition-colors flex items-center gap-1">
+                    <span class="material-symbols-outlined text-[14px]">arrow_back</span>
+                    <span>Volver a Casa Legal</span>
+                </a>
             </div>
         </main>
     {/if}

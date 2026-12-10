@@ -13,7 +13,14 @@
     
     // Auth & Permissions
     let currentEmpleado = $derived(empleados.find(e => e.authUid === $authStore.user?.uid));
-    let isAdministrador = $derived(!currentEmpleado || currentEmpleado.rol === 'Administrador');
+    let isAdministrador = $derived(
+        $authStore.profile?.nivelAcceso === 'admin' ||
+        $authStore.profile?.role === 'admin' ||
+        $authStore.profile?.rol === 'Administrador' ||
+        currentEmpleado?.rol === 'Administrador' ||
+        currentEmpleado?.nivelAcceso === 'admin' ||
+        (!$authStore.profile?.rol && !$authStore.profile?.nivelAcceso && !currentEmpleado)
+    );
 
     let documentosPermitidos = $derived(documentos.filter(d => {
         if (isAdministrador) return true;

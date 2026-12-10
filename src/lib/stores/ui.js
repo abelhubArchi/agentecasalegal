@@ -9,6 +9,6 @@ export const sidebarOpen = writable(false);
 // Subscribe to changes and save to localStorage
 if (typeof window !== 'undefined') {
     modoCelular.subscribe(value => {
-        localStorage.setItem('modoCelular', value);
+        localStorage.setItem('modoCelular', String(value));
     });
 }

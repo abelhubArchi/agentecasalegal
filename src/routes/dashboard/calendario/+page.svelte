@@ -13,7 +13,14 @@
     let currentUserEmail = $state('');
 
     let currentEmpleado = $derived(empleados.find(e => e.authUid === $authStore.user?.uid));
-    let isAdministrador = $derived(!currentEmpleado || currentEmpleado.rol === 'Administrador');
+    let isAdministrador = $derived(
+        $authStore.profile?.nivelAcceso === 'admin' ||
+        $authStore.profile?.role === 'admin' ||
+        $authStore.profile?.rol === 'Administrador' ||
+        currentEmpleado?.rol === 'Administrador' ||
+        currentEmpleado?.nivelAcceso === 'admin' ||
+        (!$authStore.profile?.rol && !$authStore.profile?.nivelAcceso && !currentEmpleado)
+    );
 
     let eventosPermitidos = $derived(eventos.filter(ev => {
         if (isAdministrador) return true;
@@ -63,7 +70,7 @@
         unsubs.push(subscribeToClientes(data => clientes = data.filter(c => c.estado === 'Activo')));
         
         // Request Notification Permission
-        if ("Notification" in window && Notification.permission === "default") {
+        if (typeof window !== 'undefined' && "Notification" in window && Notification.permission === "default") {
             Notification.requestPermission();
         }
     });
@@ -74,6 +81,7 @@
 
     function getEventsForDate(day, month, year) {
         return eventosPermitidos.filter(ev => {
+            if (!ev.fechaHora) return false;
             const evDate = ev.fechaHora.toDate ? ev.fechaHora.toDate() : new Date(ev.fechaHora);
             return evDate.getDate() === day && evDate.getMonth() === month && evDate.getFullYear() === year;
         });
@@ -125,8 +133,8 @@
         e.preventDefault();
         isSubmitting = true;
         
-        const [year, month, day] = formData.fecha.split('-');
-        const [hours, minutes] = formData.hora.split(':');
+        const [year, month, day] = formData.fecha.split('-').map(Number);
+        const [hours, minutes] = formData.hora.split(':').map(Number);
         const fechaHora = new Date(year, month - 1, day, hours, minutes);
         
         const tipoFinal = formData.tipo === 'Otro' ? customTipo : formData.tipo;

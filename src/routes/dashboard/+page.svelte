@@ -7,6 +7,7 @@
     import { subscribeToEmpleados } from '$lib/firebase/empleados.js';
     import { subscribeToTransacciones } from '$lib/firebase/finanzas.js';
     import { generarInformeGeneral } from '$lib/pdf/generador.js';
+    import { getActiveTenantId } from '$lib/firebase/tenant.js';
 
     let userEmail = $state('');
     let clientes = $state([]);
@@ -21,7 +22,14 @@
     let notifiedEvents = new Set();
 
     let currentEmpleado = $derived(empleados.find(e => e.authUid === $authStore.user?.uid));
-    let isAdministrador = $derived(!currentEmpleado || currentEmpleado.rol === 'Administrador');
+    let isAdministrador = $derived(
+        $authStore.profile?.nivelAcceso === 'admin' ||
+        $authStore.profile?.role === 'admin' ||
+        $authStore.profile?.rol === 'Administrador' ||
+        currentEmpleado?.rol === 'Administrador' ||
+        currentEmpleado?.nivelAcceso === 'admin' ||
+        (!$authStore.profile?.rol && !$authStore.profile?.nivelAcceso && !currentEmpleado)
+    );
     
     // Filtro de Fechas
     let showDateRangeMenu = $state(false);
@@ -80,8 +88,22 @@
     }
     
     // Finanzas Stats
-    let ingresosMes = $derived(transacciones.filter(t => t.tipo === 'Ingreso' && new Date(t.fechaHora?.toDate ? t.fechaHora.toDate() : t.fechaHora).getMonth() === new Date().getMonth()).reduce((acc, t) => acc + t.monto, 0));
-    let egresosMes = $derived(transacciones.filter(t => t.tipo === 'Egreso' && new Date(t.fechaHora?.toDate ? t.fechaHora.toDate() : t.fechaHora).getMonth() === new Date().getMonth()).reduce((acc, t) => acc + t.monto, 0));
+    let ingresosMes = $derived.by(() => {
+        const now = new Date();
+        return transacciones.filter(t => {
+            if (t.tipo !== 'Ingreso' || !t.fechaHora) return false;
+            const d = t.fechaHora?.toDate ? t.fechaHora.toDate() : new Date(t.fechaHora);
+            return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+        }).reduce((acc, t) => acc + (Number(t.monto) || 0), 0);
+    });
+    let egresosMes = $derived.by(() => {
+        const now = new Date();
+        return transacciones.filter(t => {
+            if (t.tipo !== 'Egreso' || !t.fechaHora) return false;
+            const d = t.fechaHora?.toDate ? t.fechaHora.toDate() : new Date(t.fechaHora);
+            return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+        }).reduce((acc, t) => acc + (Number(t.monto) || 0), 0);
+    });
     let utilidadMes = $derived(ingresosMes - egresosMes);
 
     let eventosPermitidos = $derived(eventos.filter(ev => {
@@ -157,7 +179,7 @@
         }
 
         // Request notification permissions silently if not asked yet
-        if ("Notification" in window && Notification.permission === "default") {
+        if (typeof window !== 'undefined' && "Notification" in window && Notification.permission === "default") {
             Notification.requestPermission();
         }
 
@@ -235,7 +257,7 @@
                 <span>Crear Enlace Seguro</span>
             </a>
 
-            {#if isAdministrador}
+            {#if isAdministrador && !getActiveTenantId()}
                 <a 
                     href="/dashboard/settings?tab=duplicar"
                     class="flex items-center gap-xs bg-gradient-to-r from-primary to-primary/85 text-on-primary px-md py-sm rounded-lg text-label-md hover:shadow-lg transition-all shadow-sm font-bold border border-white/10"
@@ -304,7 +326,8 @@
             <div class="absolute bottom-0 left-0 w-full h-1 bg-secondary scale-x-0 group-hover:scale-x-100 transition-transform origin-left"></div>
         </div>
 
-        <!-- Card 3: Duplicar App / Venta Multi-Firma -->
+        <!-- Card 3: Duplicar App / Venta Multi-Firma (Solo Dominio Base Casa Legal) -->
+        {#if !getActiveTenantId()}
         <a 
             href="/dashboard/settings?tab=duplicar"
             class="glass-card p-xl rounded-xl relative overflow-hidden group hover:border-[#c5a059] transition-all shadow-sm bg-gradient-to-br from-white to-[#c5a059]/10 block"
@@ -324,21 +347,24 @@
             </div>
             <div class="absolute bottom-0 left-0 w-full h-1 bg-[#c5a059] scale-x-0 group-hover:scale-x-100 transition-transform origin-left"></div>
         </a>
+        {/if}
 
-        <!-- Card 4: Audiencias (Pendiente Firebase) -->
-        <div class="glass-card p-xl rounded-xl relative overflow-hidden group hover:border-secondary/50 transition-all shadow-sm bg-gradient-to-br from-white to-secondary-fixed/5">
+        <!-- Card 4: Audiencias Hoy -->
+        <a href="/dashboard/calendario" class="glass-card p-xl rounded-xl relative overflow-hidden group hover:border-secondary/50 transition-all shadow-sm bg-gradient-to-br from-white to-secondary-fixed/5 block">
             <div class="flex justify-between items-start mb-md">
                 <div class="w-10 h-10 bg-secondary/10 rounded-lg flex items-center justify-center text-secondary">
                     <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">event_available</span>
                 </div>
-                <span class="text-primary text-label-sm font-bold flex items-center gap-xs bg-primary/5 px-sm py-1 rounded-full">Próximamente</span>
+                <span class="text-primary text-label-sm font-bold flex items-center gap-xs bg-primary/5 px-sm py-1 rounded-full">
+                    {eventosHoy.length > 0 ? 'Agenda Activa' : 'Sin pendientes'}
+                </span>
             </div>
-            <h3 class="text-label-md text-on-surface-variant mb-xs">Audiencias Hoy</h3>
+            <h3 class="text-label-md text-on-surface-variant mb-xs">Audiencias y Citas Hoy</h3>
             <div class="flex items-baseline gap-sm">
-                <span class="text-display-lg font-display-lg text-on-surface-variant/40">--</span>
+                <span class="text-display-lg font-display-lg text-on-surface">{eventosHoy.length}</span>
             </div>
             <div class="absolute bottom-0 left-0 w-full h-1 bg-secondary scale-x-0 group-hover:scale-x-100 transition-transform origin-left"></div>
-        </div>
+        </a>
     </div>
     {/if}
 
@@ -370,10 +396,10 @@
                             <div class="flex justify-between items-center p-md bg-surface-container-lowest border border-outline-variant rounded-xl hover:bg-surface-container-low transition-colors">
                                 <div class="flex items-center gap-md">
                                     <div class="w-10 h-10 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center font-bold">
-                                        {cliente.nombreCompleto.charAt(0).toUpperCase()}
+                                        {(cliente.nombreCompleto || 'C').charAt(0).toUpperCase()}
                                     </div>
                                     <div>
-                                        <p class="font-bold text-body-lg text-on-surface">{cliente.nombreCompleto}</p>
+                                        <p class="font-bold text-body-lg text-on-surface">{cliente.nombreCompleto || 'Sin Nombre'}</p>
                                         <p class="text-label-sm text-on-surface-variant flex items-center gap-xs mt-1">
                                             <span class="material-symbols-outlined text-[14px]">call</span> {cliente.telefono}
                                         </p>

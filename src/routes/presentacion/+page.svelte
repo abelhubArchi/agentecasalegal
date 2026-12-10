@@ -114,22 +114,21 @@
 
             if (f >= d30Atras && f <= ahora) {
                 if (t.tipo === 'Ingreso') {
+                    // Contabilizar plenamente el Capital en ventas/ingresos totales
+                    ventas30 += monto;
+                    tickets30++;
                     if (esCap) {
-                        capitalAdmin30 += monto; // Capital del Admin para empleados (no es venta comercial)
-                    } else {
-                        ventas30 += monto;
-                        tickets30++;
+                        capitalAdmin30 += monto;
                     }
                 } else if (t.tipo === 'Egreso') {
                     gastos30 += monto;
                 }
             } else if (f >= d60Atras && f < d30Atras) {
                 if (t.tipo === 'Ingreso') {
+                    ventasPrev30 += monto;
+                    ticketsPrev30++;
                     if (esCap) {
                         capitalAdminPrev30 += monto;
-                    } else {
-                        ventasPrev30 += monto;
-                        ticketsPrev30++;
                     }
                 } else if (t.tipo === 'Egreso') {
                     gastosPrev30 += monto;
@@ -178,6 +177,7 @@
             ventas30,
             capitalAdmin30,
             gastos30,
+            utilidad30,
             tickets30,
             margen30,
             pctVentas,
@@ -225,9 +225,9 @@
             d.setHours(0,0,0,0);
             const dStr = d.toISOString().slice(0, 10);
             
-            // Sumar ingresos comerciales de ese día (excluyendo aportes de Capital del admin para empleados)
+            // Sumar ingresos comerciales y aportes de Capital del día
             const sumaDia = transaccionesConFecha
-                .filter(t => t.tipo === 'Ingreso' && t.categoria !== 'Capital' && !t.esCapital && t.fechaParsed.toISOString().slice(0, 10) === dStr)
+                .filter(t => t.tipo === 'Ingreso' && t.fechaParsed.toISOString().slice(0, 10) === dStr)
                 .reduce((acc, t) => acc + (Number(t.monto) || 0), 0);
 
             datosDiarios.push({
@@ -445,7 +445,7 @@
             : `Caja en turno operativo activo. El Administrador General puede ejecutar arqueos de corte fechados para poner cuentas en Bs. 0.00 y archivar trámites concluidos.`;
 
         // 8. Capital de Administración para empleados
-        const fraseCapital = `Se registraron Bs. ${metricasMes.capitalAdmin30.toLocaleString('es-BO')} en aportes de Capital del Administrador para viáticos y operación de empleados, excluidos de las ventas de honorarios para mantener la pureza del margen comercial (${metricasMes.margen30.toFixed(1)}%).`;
+        const fraseCapital = `Se registraron Bs. ${metricasMes.capitalAdmin30.toLocaleString('es-BO')} en aportes de Capital del Administrador para viáticos y operación de empleados, contabilizados plenamente en los ingresos y el flujo total del periodo.`;
 
         return [
             { id: 1, titulo: "Dinámica Semanal de Ingresos", texto: fraseSemanal, tag: Number(pctSemanal) >= 0 ? "Positivo" : "Atención" },
@@ -463,12 +463,12 @@
     // LÁMINA 4: PRODUCTOS ESTRELLA (TOP 6)
     // ==========================================
     let productosEstrella = $derived.by(() => {
-        // Agrupar ingresos comerciales por categoría / concepto (excluyendo Capital)
+        // Agrupar ingresos por categoría / concepto (incluyendo Capital)
         const grupos = {};
         let totalGeneral = 0;
 
         transaccionesConFecha.forEach(t => {
-            if (t.tipo === 'Ingreso' && t.categoria !== 'Capital' && !t.esCapital) {
+            if (t.tipo === 'Ingreso') {
                 const nombre = t.categoria || t.concepto || 'Servicios Jurídicos';
                 const monto = Number(t.monto) || 0;
                 grupos[nombre] = (grupos[nombre] || 0) + monto;
@@ -734,7 +734,7 @@
     <title>Modo Jefe — Presentación de Resultados | {$empresaStore.nombre}</title>
     <!-- Tipografías editoriales obligatorias del diseño -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous">
     <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,300..900;1,300..900&family=Source+Serif+4:ital,opsz,wght@0,8..60,300..900;1,8..60,300..900&display=swap" rel="stylesheet">
 </svelte:head>
 

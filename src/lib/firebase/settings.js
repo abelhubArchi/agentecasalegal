@@ -1,5 +1,5 @@
-import { db } from './client.js';
-import { doc, getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
+import { getTenantDoc } from './tenant.js';
+import { getDoc, setDoc, updateDoc, onSnapshot } from 'firebase/firestore';
 
 const SETTINGS_COLLECTION = 'sistema';
 const CASOS_DOC = 'configuracion_casos';
@@ -8,7 +8,7 @@ const CASOS_DOC = 'configuracion_casos';
  * Suscribe a los cambios de configuración de los casos (columnas, etc)
  */
 export function subscribeToCasosSettings(callback) {
-    const docRef = doc(db, SETTINGS_COLLECTION, CASOS_DOC);
+    const docRef = getTenantDoc(SETTINGS_COLLECTION, CASOS_DOC);
     
     return onSnapshot(docRef, (docSnap) => {
         if (docSnap.exists()) {
@@ -32,7 +32,7 @@ export function subscribeToCasosSettings(callback) {
  */
 export async function updateCasosSettings(newData) {
     try {
-        const docRef = doc(db, SETTINGS_COLLECTION, CASOS_DOC);
+        const docRef = getTenantDoc(SETTINGS_COLLECTION, CASOS_DOC);
         const docSnap = await getDoc(docRef);
         
         if (!docSnap.exists()) {

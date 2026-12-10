@@ -1,25 +1,51 @@
 <script>
     import { goto } from '$app/navigation';
+    import { addEvento } from '$lib/firebase/agenda.js';
+    import { authStore } from '$lib/stores/auth.js';
     
-    let isScheduling = false;
-    let scheduled = false;
+    let isScheduling = $state(false);
+    let scheduled = $state(false);
+    let titulo = $state('');
+    let fecha = $state('');
+    let hora = $state('10:00');
+    let participantes = $state('');
+    let modalidad = $state('virtual');
+    let notas = $state('');
 
-    function scheduleMeeting() {
+    async function scheduleMeeting() {
+        if (!titulo.trim() || !fecha || !hora) return;
         isScheduling = true;
-        // Simulate API call
-        setTimeout(() => {
-            isScheduling = false;
+        try {
+            const [y, m, d] = fecha.split('-').map(Number);
+            const [hh, mm] = hora.split(':').map(Number);
+            const fechaHora = new Date(y, m - 1, d, hh, mm);
+            await addEvento({
+                titulo: titulo.trim(),
+                tipo: 'Reunión Cliente',
+                fechaHora,
+                asignadoA: $authStore.user?.uid || 'todos',
+                participantes: participantes.trim(),
+                modalidad,
+                notas: notas.trim(),
+                estado: 'Pendiente',
+                creadoPor: $authStore.user?.uid || 'Sistema'
+            });
             scheduled = true;
             setTimeout(() => {
-                goto('/dashboard');
-            }, 2000);
-        }, 1500);
+                goto('/dashboard/calendario');
+            }, 1500);
+        } catch (err) {
+            console.error(err);
+            alert('No se pudo agendar la reunión.');
+        } finally {
+            isScheduling = false;
+        }
     }
 </script>
 
 <div class="p-lg max-w-[800px] mx-auto w-full">
     <div class="mb-xl flex items-center gap-md">
-        <button onclick={() => goto(-1)} class="w-10 h-10 rounded-full bg-surface-container flex items-center justify-center hover:bg-surface-container-high transition-colors">
+        <button onclick={() => goto('/dashboard/calendario')} class="w-10 h-10 rounded-full bg-surface-container flex items-center justify-center hover:bg-surface-container-high transition-colors">
             <span class="material-symbols-outlined">arrow_back</span>
         </button>
         <div>
@@ -32,55 +58,55 @@
         <div class="bg-primary/10 border-2 border-primary text-primary p-xl rounded-2xl mb-lg text-center font-bold text-headline-md flex flex-col items-center gap-md animation-scale">
             <span class="material-symbols-outlined text-[64px]">event_available</span>
             ¡Reunión Agendada Exitosamente!
-            <p class="text-body-md font-normal text-on-surface-variant">Redirigiendo al dashboard...</p>
+            <p class="text-body-md font-normal text-on-surface-variant">Redirigiendo al calendario...</p>
         </div>
     {:else}
         <div class="glass-card rounded-2xl overflow-hidden shadow-sm">
             <form onsubmit={(e) => { e.preventDefault(); scheduleMeeting(); }} class="p-xl space-y-lg">
                 <!-- Tipo de Reunión -->
                 <div>
-                    <label class="block text-label-sm text-on-surface-variant font-bold mb-sm uppercase">Asunto / Tipo de Reunión</label>
-                    <input type="text" placeholder="Ej. Conciliación Caso #772-23" required class="w-full bg-surface-container-lowest border border-outline-variant rounded-lg py-md px-md text-headline-md focus:ring-2 focus:ring-primary/20">
+                    <label for="reunionAsunto" class="block text-label-sm text-on-surface-variant font-bold mb-sm uppercase">Asunto / Tipo de Reunión</label>
+                    <input id="reunionAsunto" type="text" bind:value={titulo} placeholder="Ej. Conciliación Caso #772-23" required class="w-full bg-surface-container-lowest border border-outline-variant rounded-lg py-md px-md text-headline-md focus:ring-2 focus:ring-primary/20">
                 </div>
 
                 <!-- Fecha y Hora -->
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-lg">
                     <div class="space-y-xs">
-                        <label class="block text-label-sm text-on-surface-variant font-bold uppercase">Fecha</label>
+                        <label for="reunionFecha" class="block text-label-sm text-on-surface-variant font-bold uppercase">Fecha</label>
                         <div class="relative">
                             <span class="material-symbols-outlined absolute left-md top-1/2 -translate-y-1/2 text-on-surface-variant">calendar_today</span>
-                            <input type="date" required class="w-full pl-12 bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20">
+                            <input id="reunionFecha" type="date" bind:value={fecha} required class="w-full pl-12 bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20">
                         </div>
                     </div>
                     <div class="space-y-xs">
-                        <label class="block text-label-sm text-on-surface-variant font-bold uppercase">Hora</label>
+                        <label for="reunionHora" class="block text-label-sm text-on-surface-variant font-bold uppercase">Hora</label>
                         <div class="relative">
                             <span class="material-symbols-outlined absolute left-md top-1/2 -translate-y-1/2 text-on-surface-variant">schedule</span>
-                            <input type="time" required class="w-full pl-12 bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20">
+                            <input id="reunionHora" type="time" bind:value={hora} required class="w-full pl-12 bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20">
                         </div>
                     </div>
                 </div>
 
                 <!-- Participantes -->
                 <div class="space-y-xs">
-                    <label class="block text-label-sm text-on-surface-variant font-bold uppercase">Participantes (Emails separados por coma)</label>
+                    <label for="reunionParticipantes" class="block text-label-sm text-on-surface-variant font-bold uppercase">Participantes (Emails separados por coma)</label>
                     <div class="relative">
                         <span class="material-symbols-outlined absolute left-md top-1/2 -translate-y-1/2 text-on-surface-variant">group</span>
-                        <input type="text" placeholder="cliente@email.com, abogado@casalegal.com" required class="w-full pl-12 bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20">
+                        <input id="reunionParticipantes" type="text" bind:value={participantes} placeholder="cliente@email.com, abogado@casalegal.com" class="w-full pl-12 bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20">
                     </div>
                 </div>
 
                 <!-- Modalidad -->
                 <div class="space-y-sm">
-                    <label class="block text-label-sm text-on-surface-variant font-bold uppercase">Modalidad</label>
+                    <span class="block text-label-sm text-on-surface-variant font-bold uppercase">Modalidad</span>
                     <div class="flex gap-md">
                         <label class="flex-1 flex items-center gap-sm p-md border border-outline-variant rounded-xl cursor-pointer hover:bg-surface-container transition-colors has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:checked]:text-primary">
-                            <input type="radio" name="modalidad" value="virtual" class="text-primary focus:ring-primary" checked>
+                            <input type="radio" name="modalidad" value="virtual" bind:group={modalidad} class="text-primary focus:ring-primary">
                             <span class="material-symbols-outlined">videocam</span>
                             <span class="font-bold">Virtual (Meet/Zoom)</span>
                         </label>
                         <label class="flex-1 flex items-center gap-sm p-md border border-outline-variant rounded-xl cursor-pointer hover:bg-surface-container transition-colors has-[:checked]:border-secondary has-[:checked]:bg-secondary/5 has-[:checked]:text-secondary">
-                            <input type="radio" name="modalidad" value="presencial" class="text-secondary focus:ring-secondary">
+                            <input type="radio" name="modalidad" value="presencial" bind:group={modalidad} class="text-secondary focus:ring-secondary">
                             <span class="material-symbols-outlined">domain</span>
                             <span class="font-bold">Presencial (Oficina)</span>
                         </label>
@@ -89,8 +115,8 @@
 
                 <!-- Detalles -->
                 <div class="space-y-xs">
-                    <label class="block text-label-sm text-on-surface-variant font-bold uppercase">Detalles / Enlace</label>
-                    <textarea rows="3" placeholder="Añade contexto o enlace a la reunión..." class="w-full bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20"></textarea>
+                    <label for="reunionNotas" class="block text-label-sm text-on-surface-variant font-bold uppercase">Detalles / Enlace</label>
+                    <textarea id="reunionNotas" rows="3" bind:value={notas} placeholder="Añade contexto o enlace a la reunión..." class="w-full bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20"></textarea>
                 </div>
 
                 <!-- Acción -->

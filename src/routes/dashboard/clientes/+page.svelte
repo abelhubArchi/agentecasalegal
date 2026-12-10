@@ -1,6 +1,6 @@
 <script>
     import { onMount, onDestroy } from 'svelte';
-    import { subscribeToClientes, addCliente, archivarCliente, registrarVisita } from '$lib/firebase/clientes.js';
+    import { subscribeToClientes, addCliente, updateCliente, archivarCliente, registrarVisita } from '$lib/firebase/clientes.js';
     import { addTransaccion } from '$lib/firebase/finanzas.js';
     import { generarFacturaPago } from '$lib/pdf/generador.js';
     import { authStore } from '$lib/stores/auth.js';
@@ -98,16 +98,52 @@
     // Filtro principal de la tabla
     let clientesFiltrados = $derived(
         clientes.filter(c => c.estado !== 'Inactivo' && 
-            (c.nombreCompleto.toLowerCase().includes(searchQuery.toLowerCase()) || 
-             c.telefono.includes(searchQuery)))
+            ((c.nombreCompleto || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
+             (c.telefono || '').includes(searchQuery)))
     );
 
     // Filtro para el modal de recepción
     let clientesRecepcionFiltrados = $derived(
         clientes.filter(c => c.estado !== 'Inactivo' && 
-            (c.nombreCompleto.toLowerCase().includes(recepcionSearch.toLowerCase()) || 
-             c.telefono.includes(recepcionSearch)))
+            ((c.nombreCompleto || '').toLowerCase().includes(recepcionSearch.toLowerCase()) || 
+             (c.telefono || '').includes(recepcionSearch)))
     );
+
+    // Modal de Ver / Editar Cliente
+    let showEditModal = $state(false);
+    let editClienteTarget = $state(null);
+    let editFormData = $state({ nombreCompleto: '', telefono: '', rfc_dni: '' });
+    let isSavingEdit = $state(false);
+
+    function openEditModal(cliente) {
+        editClienteTarget = cliente;
+        editFormData = {
+            nombreCompleto: cliente.nombreCompleto || '',
+            telefono: cliente.telefono || '',
+            rfc_dni: cliente.rfc_dni || ''
+        };
+        showEditModal = true;
+    }
+
+    async function handleSaveEditCliente(e) {
+        e.preventDefault();
+        if (!editClienteTarget || !editFormData.nombreCompleto.trim()) return;
+        isSavingEdit = true;
+        try {
+            await updateCliente(editClienteTarget.id, {
+                nombreCompleto: editFormData.nombreCompleto.trim(),
+                telefono: editFormData.telefono.trim(),
+                rfc_dni: editFormData.rfc_dni.trim()
+            });
+            showEditModal = false;
+            editClienteTarget = null;
+        } catch (err) {
+            console.error(err);
+            alert('Error al actualizar los datos del cliente.');
+        } finally {
+            isSavingEdit = false;
+        }
+    }
 
     function openModal(type) {
         modalType = type;
@@ -247,7 +283,7 @@
                                 <td class="px-lg py-md">
                                     <div class="flex items-center gap-sm">
                                         <div class="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold relative">
-                                            {cliente.nombreCompleto.charAt(0).toUpperCase()}
+                                            {(cliente.nombreCompleto || 'C').charAt(0).toUpperCase()}
                                             {#if cliente.visitasTotales > 3}
                                                 <span class="absolute -top-1 -right-1 text-[10px] bg-secondary text-on-secondary rounded-full w-4 h-4 flex items-center justify-center font-bold shadow-sm" title="Cliente Frecuente">⭐</span>
                                             {/if}
@@ -304,7 +340,7 @@
                                     <button onclick={() => openCobroModal(cliente)} class="p-xs text-secondary opacity-0 group-hover:opacity-100 transition-opacity hover:bg-secondary/10 rounded-lg" title="Cobro Rápido / Añadir Pago">
                                         <span class="material-symbols-outlined text-[20px]">payments</span>
                                     </button>
-                                    <button class="p-xs text-primary opacity-0 group-hover:opacity-100 transition-opacity hover:bg-primary/10 rounded-lg" title="Ver / Editar Cliente">
+                                    <button onclick={() => openEditModal(cliente)} class="p-xs text-primary opacity-0 group-hover:opacity-100 transition-opacity hover:bg-primary/10 rounded-lg" title="Ver / Editar Cliente">
                                         <span class="material-symbols-outlined text-[20px]">visibility</span>
                                     </button>
                                     <button onclick={() => handleArchivar(cliente.id)} class="p-xs text-error opacity-0 group-hover:opacity-100 transition-opacity hover:bg-error/10 rounded-lg" title="Archivar Cliente">
@@ -569,6 +605,51 @@
                             <span class="material-symbols-outlined text-[18px]">receipt</span>
                         {/if}
                         Registrar y Generar Factura
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+{/if}
+
+<!-- Modal Ver / Editar Cliente -->
+{#if showEditModal && editClienteTarget}
+    <div class="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+        <div class="bg-surface rounded-2xl w-full max-w-[460px] shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 border border-outline-variant">
+            <div class="p-lg border-b border-outline-variant bg-surface-container-lowest flex justify-between items-center">
+                <h3 class="font-bold text-headline-sm flex items-center gap-2">
+                    <span class="material-symbols-outlined text-primary">manage_accounts</span> Ficha del Cliente
+                </h3>
+                <button onclick={() => showEditModal = false} class="p-1 hover:bg-surface-container rounded-full">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+            <form onsubmit={handleSaveEditCliente} class="p-lg space-y-md bg-white">
+                <div class="space-y-xs">
+                    <label for="editCliNombre" class="block text-label-sm font-bold text-on-surface-variant uppercase">Nombre Completo *</label>
+                    <input id="editCliNombre" type="text" bind:value={editFormData.nombreCompleto} required class="w-full bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:border-primary outline-none">
+                </div>
+                <div class="space-y-xs">
+                    <label for="editCliTel" class="block text-label-sm font-bold text-on-surface-variant uppercase">Teléfono Móvil *</label>
+                    <input id="editCliTel" type="tel" bind:value={editFormData.telefono} required class="w-full bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:border-primary outline-none">
+                </div>
+                <div class="space-y-xs">
+                    <label for="editCliDni" class="block text-label-sm font-bold text-on-surface-variant uppercase">Identificación (CI / RFC / DNI)</label>
+                    <input id="editCliDni" type="text" bind:value={editFormData.rfc_dni} class="w-full bg-surface-container-lowest border border-outline-variant rounded-lg py-sm px-md text-body-md focus:border-primary outline-none">
+                </div>
+                <div class="p-3 bg-surface-container-lowest rounded-xl border border-outline-variant/60 text-xs text-on-surface-variant flex justify-between">
+                    <span>Visitas registradas: <strong>{editClienteTarget.visitasTotales || 1}</strong></span>
+                    <span>Estado: <strong>{editClienteTarget.estado || 'Activo'}</strong></span>
+                </div>
+                <div class="pt-sm flex justify-end gap-3">
+                    <button type="button" onclick={() => showEditModal = false} class="px-4 py-2 text-on-surface-variant font-bold hover:bg-surface-container rounded-lg">Cancelar</button>
+                    <button type="submit" disabled={isSavingEdit} class="px-4 py-2 bg-primary text-on-primary font-bold rounded-lg hover:opacity-90 flex items-center gap-2 disabled:opacity-50">
+                        {#if isSavingEdit}
+                            <span class="material-symbols-outlined animate-spin text-[18px]">progress_activity</span>
+                        {:else}
+                            <span class="material-symbols-outlined text-[18px]">save</span>
+                        {/if}
+                        Guardar Cambios
                     </button>
                 </div>
             </form>

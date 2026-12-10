@@ -4,6 +4,7 @@
     import { authStore } from '$lib/stores/auth.js';
     import { empresaStore } from '$lib/stores/empresa.js';
     import { subscribeToEmpleados } from '$lib/firebase/empleados.js';
+    import { getActiveTenantId } from '$lib/firebase/tenant.js';
     import { 
         subscribeToMessages, 
         sendMessage, 
@@ -88,6 +89,18 @@
     let myId = $derived(currentUser?.uid || $authStore.profile?.authUid || 'admin');
 
     let filteredEmpleados = $derived(empleados.filter(e => {
+        const currentTenant = getActiveTenantId();
+        // Aislamiento Multi-Tenant Estricto de Contactos en Chat Legal
+        if (!currentTenant) {
+            // Master (Casa Legal): solo empleados de Casa Legal
+            if (e.empresaId && e.empresaId !== 'casa_legal' && e.empresaId !== 'casa-legal' && e.empresaId !== 'default') return false;
+            if (e.empresaSlug && e.empresaSlug !== 'casa_legal' && e.empresaSlug !== 'casa-legal') return false;
+            if (e.id && e.id.startsWith('admin_') && e.empresaId) return false;
+        } else {
+            // Firma Clonada: solo empleados de esta firma específica
+            if (e.empresaId && e.empresaId !== currentTenant) return false;
+        }
+
         const empId = e.authUid || e.id;
         const matchesQuery = (e.nombre || '').toLowerCase().includes(searchUserQuery.toLowerCase()) || 
                              (e.apellidos || '').toLowerCase().includes(searchUserQuery.toLowerCase()) ||
