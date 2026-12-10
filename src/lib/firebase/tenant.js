@@ -1,38 +1,90 @@
 import { db } from './client.js';
 import { collection, doc } from 'firebase/firestore';
 
+const RESERVED_ROOT_SEGMENTS = new Set([
+    '',
+    'dashboard',
+    'presentacion',
+    'setup',
+    'chatlegal',
+    'secreto',
+    'api',
+    'manifest.webmanifest',
+    'prototipo',
+    'favicon.ico',
+    'legal.png'
+]);
+
 /**
- * Obtiene el slug de la firma / inquilino actualmente activo.
- * Si es null, undefined, 'default' o 'casa_legal', opera en el espacio maestro de Casa Legal.
- * Si tiene un slug (ej: 'laempresajuridica'), opera en la colección aislada de esa firma.
+ * Extrae el slug de la firma desde una ruta URL (ej: '/fundacionlopez/dashboard' -> 'fundacionlopez').
+ * Si la ruta pertenece al sistema maestro Casa Legal ('/', '/dashboard', '/presentacion', etc.), devuelve null.
+ */
+export function getTenantFromPath(pathname) {
+    if (!pathname || typeof pathname !== 'string') return null;
+    const segments = pathname.split('?')[0].split('#')[0].split('/').filter(Boolean);
+    if (segments.length === 0) return null;
+    const first = segments[0].trim().toLowerCase();
+    if (!first || RESERVED_ROOT_SEGMENTS.has(first) || first.includes('.')) {
+        return null;
+    }
+    return first;
+}
+
+/**
+ * Obtiene el slug de la firma / inquilino actualmente activo EXCLUSIVAMENTE desde la URL actual.
+ * Así Casa Legal (/dashboard) y cualquier clon (/fundacionlopez/dashboard) son 100% independientes
+ * incluso en múltiples pestañas simultáneas sin contaminación por localStorage.
  */
 export function getActiveTenantId() {
     if (typeof window === 'undefined') return null;
     try {
-        const stored = localStorage.getItem('current_tenant_slug');
-        if (stored && stored !== 'default' && stored !== 'casa_legal' && stored.trim() !== '') {
-            return stored.trim();
-        }
+        return getTenantFromPath(window.location.pathname);
     } catch (e) {
-        console.warn("Error leyendo current_tenant_slug:", e);
+        console.warn("Error leyendo tenant desde URL:", e);
     }
     return null;
 }
 
 /**
- * Establece la firma / inquilino activo en el navegador.
+ * Conservado por compatibilidad sin contaminar el portal maestro en localStorage.
  */
 export function setActiveTenantId(slug) {
     if (typeof window === 'undefined') return;
     try {
-        if (!slug || slug === 'default' || slug === 'casa_legal') {
-            localStorage.removeItem('current_tenant_slug');
-        } else {
-            localStorage.setItem('current_tenant_slug', slug.trim());
-        }
-    } catch (e) {
-        console.warn("Error guardando current_tenant_slug:", e);
+        localStorage.removeItem('current_tenant_slug');
+    } catch (e) {}
+}
+
+/**
+ * Prefija una ruta interna con `/{slug}` cuando estamos dentro del portal de una firma duplicada.
+ * En Casa Legal Master devuelve la ruta raíz sin prefijo (ej: '/dashboard/clientes').
+ */
+export function tenantPath(path = '/dashboard', explicitSlug = undefined) {
+    const slug = explicitSlug !== undefined
+        ? (explicitSlug && !RESERVED_ROOT_SEGMENTS.has(String(explicitSlug).toLowerCase()) ? String(explicitSlug).trim().toLowerCase() : null)
+        : getActiveTenantId();
+
+    const cleanPath = path.startsWith('/') ? path : `/${path}`;
+    if (!slug) return cleanPath;
+
+    if (cleanPath === '/') return `/${slug}`;
+    if (cleanPath === `/${slug}` || cleanPath.startsWith(`/${slug}/`)) return cleanPath;
+    return `/${slug}${cleanPath}`;
+}
+
+/**
+ * Quita el prefijo `/{slug}` de un pathname para comparar rutas activas en el menú.
+ */
+export function stripTenantPrefix(pathname, explicitSlug = undefined) {
+    if (!pathname) return '/';
+    const slug = explicitSlug !== undefined ? explicitSlug : getTenantFromPath(pathname);
+    if (!slug) return pathname;
+    const prefix = `/${slug}`;
+    if (pathname === prefix) return '/';
+    if (pathname.startsWith(`${prefix}/`)) {
+        return pathname.slice(prefix.length) || '/';
     }
+    return pathname;
 }
 
 /**

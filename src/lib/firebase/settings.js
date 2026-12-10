@@ -9,7 +9,7 @@ const CASOS_DOC = 'configuracion_casos';
  */
 export function subscribeToCasosSettings(callback) {
     const docRef = getTenantDoc(SETTINGS_COLLECTION, CASOS_DOC);
-    
+
     return onSnapshot(docRef, (docSnap) => {
         if (docSnap.exists()) {
             callback(docSnap.data());
@@ -34,7 +34,7 @@ export async function updateCasosSettings(newData) {
     try {
         const docRef = getTenantDoc(SETTINGS_COLLECTION, CASOS_DOC);
         const docSnap = await getDoc(docRef);
-        
+
         if (!docSnap.exists()) {
             await setDoc(docRef, newData);
         } else {

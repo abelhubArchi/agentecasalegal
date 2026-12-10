@@ -13,17 +13,24 @@
         getTransaccionesAbiertas,
         ejecutarCierreDeCaja,
         getHistorialAcumuladoEmpleado,
+        isCapitalTx,
     } from "$lib/firebase/finanzas.js";
     import { subscribeToEmpleados } from "$lib/firebase/empleados.js";
     import { addEvento } from "$lib/firebase/agenda.js";
     import { authStore } from "$lib/stores/auth.js";
     import { modoCelular } from "$lib/stores/ui.js";
     import { empresaStore } from "$lib/stores/empresa.js";
-    import { generarPdfCierreCaja, generarActaHistorialEmpleado } from "$lib/pdf/generador.js";
+    import {
+        generarPdfCierreCaja,
+        generarActaHistorialEmpleado,
+    } from "$lib/pdf/generador.js";
     import { db } from "$lib/firebase/client.js";
     import { collection, getDocs } from "firebase/firestore";
     import { getTenantCollection } from "$lib/firebase/tenant.js";
-    import { notificarNuevoIngresoFinanciero, abrirEnGmail } from "$lib/services/notificaciones.js";
+    import {
+        notificarNuevoIngresoFinanciero,
+        abrirEnGmail,
+    } from "$lib/services/notificaciones.js";
     import jsPDF from "jspdf";
     import autoTable from "jspdf-autotable";
 
@@ -48,7 +55,9 @@
             $authStore.profile?.rol === "Administrador" ||
             currentEmpleado?.rol === "Administrador" ||
             currentEmpleado?.nivelAcceso === "admin" ||
-            (!$authStore.profile?.rol && !$authStore.profile?.nivelAcceso && !currentEmpleado),
+            (!$authStore.profile?.rol &&
+                !$authStore.profile?.nivelAcceso &&
+                !currentEmpleado),
     );
 
     let filtroEmpleadoId = $state("todos");
@@ -64,11 +73,16 @@
                     currentEmpleado?.id,
                     currentEmpleado?.authUid,
                 ].filter(Boolean);
-                const matchesUid = myUids.includes(t.creadoPor) ||
+                const matchesUid =
+                    myUids.includes(t.creadoPor) ||
                     (t.empleadoId && myUids.includes(t.empleadoId)) ||
-                    (t.abogadoEncargadoUid && myUids.includes(t.abogadoEncargadoUid));
-                const matchesNombre = currentEmpleado?.nombre && t.creadoPorNombre &&
-                    t.creadoPorNombre.trim().toLowerCase() === currentEmpleado.nombre.trim().toLowerCase();
+                    (t.abogadoEncargadoUid &&
+                        myUids.includes(t.abogadoEncargadoUid));
+                const matchesNombre =
+                    currentEmpleado?.nombre &&
+                    t.creadoPorNombre &&
+                    t.creadoPorNombre.trim().toLowerCase() ===
+                        currentEmpleado.nombre.trim().toLowerCase();
                 return matchesUid || matchesNombre;
             }
             if (filtroEmpleadoId !== "todos") {
@@ -78,13 +92,22 @@
                         e.authUid === filtroEmpleadoId,
                 );
                 const targetUids = empFiltro
-                    ? [empFiltro.id, empFiltro.authUid, filtroEmpleadoId].filter(Boolean)
+                    ? [
+                          empFiltro.id,
+                          empFiltro.authUid,
+                          filtroEmpleadoId,
+                      ].filter(Boolean)
                     : [filtroEmpleadoId];
-                const matchesUid = targetUids.includes(t.creadoPor) ||
+                const matchesUid =
+                    targetUids.includes(t.creadoPor) ||
                     (t.empleadoId && targetUids.includes(t.empleadoId)) ||
-                    (t.abogadoEncargadoUid && targetUids.includes(t.abogadoEncargadoUid));
-                const matchesNombre = empFiltro?.nombre && t.creadoPorNombre &&
-                    t.creadoPorNombre.trim().toLowerCase() === empFiltro.nombre.trim().toLowerCase();
+                    (t.abogadoEncargadoUid &&
+                        targetUids.includes(t.abogadoEncargadoUid));
+                const matchesNombre =
+                    empFiltro?.nombre &&
+                    t.creadoPorNombre &&
+                    t.creadoPorNombre.trim().toLowerCase() ===
+                        empFiltro.nombre.trim().toLowerCase();
                 return matchesUid || matchesNombre;
             }
             return true;
@@ -100,8 +123,8 @@
 
         transaccionesPermitidas.forEach((t) => {
             const m = Number(t.monto) || 0;
-            const esCap = t.categoria === "Capital" || t.esCapital === true;
-            if (t.tipo === "Ingreso") {
+            const esCap = isCapitalTx(t);
+            if (t.tipo === "Ingreso" || (esCap && t.tipo !== "Egreso")) {
                 if (esCap) ingCapital += m;
                 else ingHonorarios += m;
             } else if (t.tipo === "Egreso") {
@@ -155,8 +178,14 @@
 
     function getCorteDateObj() {
         try {
-            const [y, m, d] = (fechaCorteCierre || new Date().toISOString().split("T")[0]).split("-").map(Number);
-            const [hh, mm] = (horaCorteCierre || "23:59").split(":").map(Number);
+            const [y, m, d] = (
+                fechaCorteCierre || new Date().toISOString().split("T")[0]
+            )
+                .split("-")
+                .map(Number);
+            const [hh, mm] = (horaCorteCierre || "23:59")
+                .split(":")
+                .map(Number);
             return new Date(y, m - 1, d, hh || 0, mm || 0, 59, 999);
         } catch (e) {
             return new Date();
@@ -167,8 +196,29 @@
         if (!fechaStr) return "";
         const [y, m, d] = fechaStr.split("-").map(Number);
         const date = new Date(y, m - 1, d);
-        const dias = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
-        const meses = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
+        const dias = [
+            "Domingo",
+            "Lunes",
+            "Martes",
+            "Miércoles",
+            "Jueves",
+            "Viernes",
+            "Sábado",
+        ];
+        const meses = [
+            "Enero",
+            "Febrero",
+            "Marzo",
+            "Abril",
+            "Mayo",
+            "Junio",
+            "Julio",
+            "Agosto",
+            "Septiembre",
+            "Octubre",
+            "Noviembre",
+            "Diciembre",
+        ];
         return `${dias[date.getDay()]}, ${date.getDate()} de ${meses[date.getMonth()]} de ${date.getFullYear()}`;
     }
 
@@ -176,23 +226,45 @@
         cargandoArqueo = true;
         try {
             const fechaObj = getCorteDateObj();
-            const isIndiv = !isAdministrador || (tipoCierreSeleccionado === "INDIVIDUAL" && empleadoTargetCierre && empleadoTargetCierre !== "todos");
+            const isIndiv =
+                !isAdministrador ||
+                (tipoCierreSeleccionado === "INDIVIDUAL" &&
+                    empleadoTargetCierre &&
+                    empleadoTargetCierre !== "todos");
             const targetUid = !isAdministrador
-                ? ($authStore.user?.uid)
-                : (isIndiv ? empleadoTargetCierre : null);
+                ? $authStore.user?.uid
+                : isIndiv
+                  ? empleadoTargetCierre
+                  : null;
 
-            arqueoPrevio = await getTransaccionesAbiertas(empleados, fechaObj, targetUid);
+            arqueoPrevio = await getTransaccionesAbiertas(
+                empleados,
+                fechaObj,
+                targetUid,
+            );
 
             // Consultar trámites finalizados hasta la fecha/hora seleccionada
             const snapCasos = await getDocs(getTenantCollection("casos"));
             const porArchivar = [];
-            const empRecord = targetUid ? empleados.find(e => e.authUid === targetUid || e.id === targetUid) : null;
-            const empUids = empRecord ? [empRecord.id, empRecord.authUid, targetUid].filter(Boolean) : (targetUid ? [targetUid] : null);
+            const empRecord = targetUid
+                ? empleados.find(
+                      (e) => e.authUid === targetUid || e.id === targetUid,
+                  )
+                : null;
+            const empUids = empRecord
+                ? [empRecord.id, empRecord.authUid, targetUid].filter(Boolean)
+                : targetUid
+                  ? [targetUid]
+                  : null;
 
             snapCasos.forEach((docSnap) => {
                 const data = docSnap.data();
                 if (data.estado === "Finalizado" && !data.archivado) {
-                    if (empUids && !empUids.includes(data.abogadoEncargado) && !empUids.includes(data.creadoPor)) {
+                    if (
+                        empUids &&
+                        !empUids.includes(data.abogadoEncargado) &&
+                        !empUids.includes(data.creadoPor)
+                    ) {
                         return;
                     }
                     const fc = data.fechaCreacion?.toDate
@@ -215,6 +287,8 @@
 
     // Derived Stats
     let totalIngresos = $state(0);
+    let totalHonorarios = $state(0);
+    let totalCapital = $state(0);
     let totalEgresos = $state(0);
     let utilidadNeta = $derived(totalIngresos - totalEgresos);
 
@@ -223,17 +297,35 @@
             let uid = isAdministrador ? filtroEmpleadoId : $authStore.user.uid;
             let altUids = [];
             if (!isAdministrador && currentEmpleado) {
-                altUids = [currentEmpleado.id, currentEmpleado.authUid, currentEmpleado.nombre, $authStore.user.uid].filter(Boolean);
+                altUids = [
+                    currentEmpleado.id,
+                    currentEmpleado.authUid,
+                    currentEmpleado.nombre,
+                    $authStore.user.uid,
+                ].filter(Boolean);
             } else if (isAdministrador && filtroEmpleadoId !== "todos") {
                 const empFiltro = empleados.find(
-                    (e) => e.id === filtroEmpleadoId || e.authUid === filtroEmpleadoId,
+                    (e) =>
+                        e.id === filtroEmpleadoId ||
+                        e.authUid === filtroEmpleadoId,
                 );
                 if (empFiltro) {
-                    altUids = [empFiltro.id, empFiltro.authUid, empFiltro.nombre].filter(Boolean);
+                    altUids = [
+                        empFiltro.id,
+                        empFiltro.authUid,
+                        empFiltro.nombre,
+                    ].filter(Boolean);
                 }
             }
-            const t = await getTotales(uid, cajaMode === "abierta", null, altUids);
+            const t = await getTotales(
+                uid,
+                cajaMode === "abierta",
+                null,
+                altUids,
+            );
             totalIngresos = t.ingresos;
+            totalHonorarios = t.ingresosVentas || 0;
+            totalCapital = t.ingresosCapital || 0;
             totalEgresos = t.egresos;
         }
     }
@@ -244,29 +336,52 @@
             if (limiteTransacciones < 500) {
                 limiteTransacciones = 500;
                 if (unsubscribeT) unsubscribeT();
-                unsubscribeT = subscribeToTransacciones(limiteTransacciones, (data) => {
-                    transacciones = data;
-                    loading = false;
-                });
+                unsubscribeT = subscribeToTransacciones(
+                    limiteTransacciones,
+                    (data) => {
+                        transacciones = data;
+                        loading = false;
+                    },
+                );
             }
         }
     }
 
     async function descargarHistorialEmpleadoPdf(targetEmpId = null) {
-        const empId = targetEmpId || (isAdministrador ? filtroEmpleadoId : ($authStore.user?.uid || currentEmpleado?.id));
+        const empId =
+            targetEmpId ||
+            (isAdministrador
+                ? filtroEmpleadoId
+                : $authStore.user?.uid || currentEmpleado?.id);
         if (!empId || empId === "todos") {
-            alert("Por favor selecciona un colaborador para exportar su historial acumulado completo.");
+            alert(
+                "Por favor selecciona un colaborador para exportar su historial acumulado completo.",
+            );
             return;
         }
 
-        const empObj = empleados.find((e) => e.id === empId || e.authUid === empId) || currentEmpleado;
+        const empObj =
+            empleados.find((e) => e.id === empId || e.authUid === empId) ||
+            currentEmpleado;
         isDescargandoHistorialEmpleado = true;
         try {
-            const altUids = [empObj?.id, empObj?.authUid, empObj?.nombre, empId].filter(Boolean);
-            const datosHistorial = await getHistorialAcumuladoEmpleado(empId, altUids, empObj?.nombre || "");
+            const altUids = [
+                empObj?.id,
+                empObj?.authUid,
+                empObj?.nombre,
+                empId,
+            ].filter(Boolean);
+            const datosHistorial = await getHistorialAcumuladoEmpleado(
+                empId,
+                altUids,
+                empObj?.nombre || "",
+            );
 
             await generarActaHistorialEmpleado({
-                empleado: empObj || { nombre: "Colaborador", cargo: "Personal" },
+                empleado: empObj || {
+                    nombre: "Colaborador",
+                    cargo: "Personal",
+                },
                 transacciones: datosHistorial.transacciones,
                 totales: {
                     totalIngresos: datosHistorial.totalIngresos,
@@ -280,7 +395,9 @@
             });
         } catch (err) {
             console.error("Error al descargar historial del empleado:", err);
-            alert("Ocurrió un error al generar el PDF del historial acumulado.");
+            alert(
+                "Ocurrió un error al generar el PDF del historial acumulado.",
+            );
         } finally {
             isDescargandoHistorialEmpleado = false;
         }
@@ -361,7 +478,8 @@
                     empleadoTargetCierre = filtroEmpleadoId;
                 } else {
                     tipoCierreSeleccionado = "INDIVIDUAL";
-                    empleadoTargetCierre = empleados[0]?.authUid || empleados[0]?.id || "todos";
+                    empleadoTargetCierre =
+                        empleados[0]?.authUid || empleados[0]?.id || "todos";
                 }
             }
 
@@ -376,12 +494,27 @@
     async function handleConfirmarCierreCaja() {
         const fechaObj = getCorteDateObj();
         const fechaLegible = `${fechaCorteCierre} a las ${horaCorteCierre}`;
-        const isIndiv = !isAdministrador || (tipoCierreSeleccionado === "INDIVIDUAL" && empleadoTargetCierre && empleadoTargetCierre !== "todos");
-        const empTargetUid = !isAdministrador ? $authStore.user?.uid : (isIndiv ? empleadoTargetCierre : "todos");
-        const targetEmp = isIndiv ? empleados.find(e => e.authUid === empTargetUid || e.id === empTargetUid) : null;
+        const isIndiv =
+            !isAdministrador ||
+            (tipoCierreSeleccionado === "INDIVIDUAL" &&
+                empleadoTargetCierre &&
+                empleadoTargetCierre !== "todos");
+        const empTargetUid = !isAdministrador
+            ? $authStore.user?.uid
+            : isIndiv
+              ? empleadoTargetCierre
+              : "todos";
+        const targetEmp = isIndiv
+            ? empleados.find(
+                  (e) => e.authUid === empTargetUid || e.id === empTargetUid,
+              )
+            : null;
         const targetNombre = targetEmp
-            ? (targetEmp.nombre + (targetEmp.apellidos ? ` ${targetEmp.apellidos}` : ""))
-            : (!isAdministrador ? ($authStore.profile?.name || "Mi Caja") : "Todos los Empleados (General)");
+            ? targetEmp.nombre +
+              (targetEmp.apellidos ? ` ${targetEmp.apellidos}` : "")
+            : !isAdministrador
+              ? $authStore.profile?.name || "Mi Caja"
+              : "Todos los Empleados (General)";
 
         const mensajeConfirm = isIndiv
             ? `¿Confirmas el Cierre de Caja INDIVIDUAL de "${targetNombre}" con fecha de corte ${fechaLegible}?\n\n• Su balance quedará en Bs. 0.00.\n• Se archivarán ${casosPorArchivar.length} trámites finalizados correspondientes.\n• Las cajas de los demás empleados continuarán abiertas.`
@@ -479,7 +612,11 @@
             const categoriaFinal =
                 formCategoria === "Otro" ? customCategoria : formCategoria;
 
-            const creatorName = $authStore.profile?.name || $authStore.profile?.nombre || currentEmpleado?.nombre || 'Personal Legal';
+            const creatorName =
+                $authStore.profile?.name ||
+                $authStore.profile?.nombre ||
+                currentEmpleado?.nombre ||
+                "Personal Legal";
 
             await addTransaccion({
                 tipo: formTipo,
@@ -495,15 +632,18 @@
             });
 
             // Notificación Push & Gmail al Administrador y equipo si es un Ingreso
-            if (formTipo === 'Ingreso') {
-                const adminEmail = $empresaStore?.email || $authStore.user?.email || 'admin@casalegal.bo';
+            if (formTipo === "Ingreso") {
+                const adminEmail =
+                    $empresaStore?.email ||
+                    $authStore.user?.email ||
+                    "admin@casalegal.bo";
                 notificarNuevoIngresoFinanciero({
                     monto: parseFloat(formMonto),
                     concepto: formConcepto,
                     categoria: categoriaFinal,
                     registradoPorNombre: creatorName,
-                    adminEmail: adminEmail
-                }).catch(err => console.warn("Aviso ingreso:", err));
+                    adminEmail: adminEmail,
+                }).catch((err) => console.warn("Aviso ingreso:", err));
             }
 
             // Reset form
@@ -608,16 +748,32 @@
                 : $authStore.user?.uid;
             let altUids = [];
             if (!isAdministrador && currentEmpleado) {
-                altUids = [currentEmpleado.id, currentEmpleado.authUid, currentEmpleado.nombre, $authStore.user?.uid].filter(Boolean);
+                altUids = [
+                    currentEmpleado.id,
+                    currentEmpleado.authUid,
+                    currentEmpleado.nombre,
+                    $authStore.user?.uid,
+                ].filter(Boolean);
             } else if (isAdministrador && filtroEmpleadoId !== "todos") {
                 const empFiltro = empleados.find(
-                    (e) => e.id === filtroEmpleadoId || e.authUid === filtroEmpleadoId,
+                    (e) =>
+                        e.id === filtroEmpleadoId ||
+                        e.authUid === filtroEmpleadoId,
                 );
                 if (empFiltro) {
-                    altUids = [empFiltro.id, empFiltro.authUid, empFiltro.nombre].filter(Boolean);
+                    altUids = [
+                        empFiltro.id,
+                        empFiltro.authUid,
+                        empFiltro.nombre,
+                    ].filter(Boolean);
                 }
             }
-            const txs = await getTransaccionesPorRango(iDate, fDate, filterUid, altUids);
+            const txs = await getTransaccionesPorRango(
+                iDate,
+                fDate,
+                filterUid,
+                altUids,
+            );
 
             const doc = new jsPDF();
             doc.setFontSize(22);
@@ -673,10 +829,16 @@
             }
 
             let sumIng = 0;
+            let sumCap = 0;
             let sumEgr = 0;
             const tableData = txs.map((t) => {
-                if (t.tipo === "Ingreso") sumIng += t.monto;
-                if (t.tipo === "Egreso") sumEgr += t.monto;
+                const m = Number(t.monto) || 0;
+                const esCap = isCapitalTx(t);
+                if (t.tipo === "Ingreso" || (esCap && t.tipo !== "Egreso")) {
+                    sumIng += m;
+                    if (esCap) sumCap += m;
+                }
+                if (t.tipo === "Egreso") sumEgr += m;
                 const d = t.fechaHora?.toDate
                     ? t.fechaHora.toDate()
                     : t.fechaHora
@@ -686,8 +848,8 @@
                     d.toLocaleDateString("es-BO"),
                     t.tipo,
                     t.concepto,
-                    t.categoria,
-                    `${t.tipo === "Ingreso" ? "+" : "-"} Bs. ${t.monto.toLocaleString("es-BO")}`,
+                    esCap ? `${t.categoria || "Capital"} (Contabilizado)` : t.categoria,
+                    `${t.tipo === "Ingreso" ? "+" : "-"} Bs. ${m.toLocaleString("es-BO")}`,
                 ];
             });
 
@@ -725,14 +887,23 @@
             doc.setFontSize(12);
             doc.setTextColor(20, 20, 20);
             doc.text(
-                `Total Ingresos: Bs. ${sumIng.toLocaleString("es-BO")}`,
+                `Total Ingresos (Incluye Capital): Bs. ${sumIng.toLocaleString("es-BO")}`,
                 14,
                 finalY + 10,
             );
+            doc.setFontSize(10);
+            doc.setTextColor(120, 80, 10);
+            doc.text(
+                `  • Capital Contabilizado en Bóveda: Bs. ${sumCap.toLocaleString("es-BO")} | Honorarios/Otros: Bs. ${(sumIng - sumCap).toLocaleString("es-BO")}`,
+                14,
+                finalY + 16,
+            );
+            doc.setFontSize(12);
+            doc.setTextColor(20, 20, 20);
             doc.text(
                 `Total Egresos: Bs. ${sumEgr.toLocaleString("es-BO")}`,
                 14,
-                finalY + 18,
+                finalY + 24,
             );
 
             doc.setFontSize(14);
@@ -740,7 +911,7 @@
             doc.text(
                 `Utilidad Neta: Bs. ${(sumIng - sumEgr).toLocaleString("es-BO")}`,
                 14,
-                finalY + 28,
+                finalY + 34,
             );
 
             doc.save(`Flujo_Efectivo_${Date.now()}.pdf`);
@@ -854,9 +1025,9 @@
                 onclick={() => ($modoCelular = !$modoCelular)}
                 class="w-full sm:w-auto bg-surface-container-high border border-outline-variant py-sm px-md rounded-xl font-bold flex items-center justify-center gap-xs hover:bg-surface-variant transition-colors text-label-md"
             >
-                <span class="material-symbols-outlined"
-                    >{$modoCelular ? "desktop_windows" : "smartphone"}</span
-                >
+                <span class="material-symbols-outlined">
+                    {$modoCelular ? "desktop_windows" : "smartphone"}
+                </span>
                 {$modoCelular ? "Salir Modo Celular" : "Modo Celular"}
             </button>
 
@@ -865,13 +1036,18 @@
                 <button
                     onclick={() => abrirModalCerrarCaja()}
                     class="w-full sm:w-auto py-sm px-md rounded-xl font-bold bg-gradient-to-r from-[#006a39] to-[#004d28] text-[#ffe08e] hover:brightness-110 border border-[#c5a059]/60 shadow-lg shadow-[#006a39]/20 flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-95"
-                    title={isAdministrador ? "Cerrar caja por empleado o cierre general" : "Cerrar mi caja y liquidar mi turno a Bs. 0.00"}
+                    title={isAdministrador
+                        ? "Cerrar caja por empleado o cierre general"
+                        : "Cerrar mi caja y liquidar mi turno a Bs. 0.00"}
                 >
                     <span
                         class="material-symbols-outlined text-[20px] text-[#ffe08e]"
-                        >point_of_sale</span
                     >
-                    <span>{isAdministrador ? "Cerrar Caja" : "Cerrar Mi Caja"}</span>
+                        point_of_sale
+                    </span>
+                    <span>
+                        {isAdministrador ? "Cerrar Caja" : "Cerrar Mi Caja"}
+                    </span>
                 </button>
 
                 <div
@@ -893,9 +1069,9 @@
                             ? 'bg-primary text-on-primary shadow-sm'
                             : 'text-on-surface-variant hover:bg-surface-container'} transition-all flex items-center gap-1"
                     >
-                        <span class="material-symbols-outlined text-[15px]"
-                            >inventory_2</span
-                        >
+                        <span class="material-symbols-outlined text-[15px]">
+                            inventory_2
+                        </span>
                         <span>Cierres ({cierres.length})</span>
                     </button>
                     <button
@@ -913,8 +1089,9 @@
                     onclick={() => (isReportModalOpen = true)}
                     class="w-full sm:w-auto py-sm px-md rounded-xl font-bold bg-surface-container border border-outline-variant text-on-surface-variant hover:bg-surface-variant transition-all flex items-center justify-center gap-2 text-label-md"
                 >
-                    <span class="material-symbols-outlined">picture_as_pdf</span
-                    >
+                    <span class="material-symbols-outlined">
+                        picture_as_pdf
+                    </span>
                     <span>Reporte</span>
                 </button>
             {/if}
@@ -951,45 +1128,70 @@
                 <div class="flex flex-wrap items-center gap-2">
                     <span
                         class="text-label-sm text-on-surface-variant font-bold"
-                        >Filtrar por:</span
                     >
+                        Filtrar por:
+                    </span>
                     <select
                         bind:value={filtroEmpleadoId}
                         class="bg-surface border border-outline-variant rounded-lg px-4 py-2 font-bold text-label-md shadow-sm outline-none focus:ring-1 focus:ring-primary"
                     >
                         <option value="todos">Vista General (Todos)</option>
                         {#each empleados as emp}
-                            <option value={emp.authUid || emp.id}
-                                >{emp.nombre} {emp.apellidos || ''}</option
-                            >
+                            <option value={emp.authUid || emp.id}>
+                                {emp.nombre}
+                                {emp.apellidos || ""}
+                            </option>
                         {/each}
                     </select>
 
-                    {#if filtroEmpleadoId !== 'todos'}
-                        {@const empSel = empleados.find(e => e.authUid === filtroEmpleadoId || e.id === filtroEmpleadoId)}
+                    {#if filtroEmpleadoId !== "todos"}
+                        {@const empSel = empleados.find(
+                            (e) =>
+                                e.authUid === filtroEmpleadoId ||
+                                e.id === filtroEmpleadoId,
+                        )}
                         <button
                             type="button"
-                            onclick={() => abrirModalCerrarCaja(filtroEmpleadoId)}
+                            onclick={() =>
+                                abrirModalCerrarCaja(filtroEmpleadoId)}
                             class="px-3 py-2 rounded-lg bg-primary/10 border border-primary/30 text-primary hover:bg-primary hover:text-on-primary transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
-                            title="Cerrar la caja únicamente de {empSel?.nombre || 'este empleado'}"
+                            title="Cerrar la caja únicamente de {empSel?.nombre ||
+                                'este empleado'}"
                         >
-                            <span class="material-symbols-outlined text-[16px]">point_of_sale</span>
-                            <span>Cerrar Caja de {empSel?.nombre || 'Empleado'}</span>
+                            <span class="material-symbols-outlined text-[16px]">
+                                point_of_sale
+                            </span>
+                            <span>
+                                Cerrar Caja de {empSel?.nombre || "Empleado"}
+                            </span>
                         </button>
 
                         <button
                             type="button"
-                            onclick={() => descargarHistorialEmpleadoPdf(filtroEmpleadoId)}
+                            onclick={() =>
+                                descargarHistorialEmpleadoPdf(filtroEmpleadoId)}
                             disabled={isDescargandoHistorialEmpleado}
                             class="px-3 py-2 rounded-lg bg-secondary/15 border border-secondary/40 text-on-surface hover:bg-secondary hover:text-on-secondary transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
                             title="Descargar PDF de todo el historial acumulado de este empleado"
                         >
                             {#if isDescargandoHistorialEmpleado}
-                                <span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+                                <span
+                                    class="material-symbols-outlined text-[16px] animate-spin"
+                                >
+                                    progress_activity
+                                </span>
                                 <span>Generando PDF...</span>
                             {:else}
-                                <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
-                                <span>Acta Historial ({empSel?.nombre ? empSel.nombre.split(' ')[0] : 'Empleado'})</span>
+                                <span
+                                    class="material-symbols-outlined text-[16px]"
+                                >
+                                    picture_as_pdf
+                                </span>
+                                <span>
+                                    Acta Historial ({empSel?.nombre
+                                        ? empSel.nombre.split(" ")[0]
+                                        : "Empleado"})
+                                </span>
                             {/if}
                         </button>
                     {/if}
@@ -997,16 +1199,23 @@
             {:else}
                 <button
                     type="button"
-                    onclick={() => descargarHistorialEmpleadoPdf($authStore.user?.uid)}
+                    onclick={() =>
+                        descargarHistorialEmpleadoPdf($authStore.user?.uid)}
                     disabled={isDescargandoHistorialEmpleado}
                     class="px-3 py-2 rounded-lg bg-secondary/15 border border-secondary/40 text-on-surface hover:bg-secondary hover:text-on-secondary transition-all text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
                     title="Descargar mi historial acumulado completo en PDF"
                 >
                     {#if isDescargandoHistorialEmpleado}
-                        <span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+                        <span
+                            class="material-symbols-outlined text-[16px] animate-spin"
+                        >
+                            progress_activity
+                        </span>
                         <span>Generando Mi Historial...</span>
                     {:else}
-                        <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                        <span class="material-symbols-outlined text-[16px]">
+                            picture_as_pdf
+                        </span>
                         <span>Descargar Mi Historial (PDF)</span>
                     {/if}
                 </button>
@@ -1014,46 +1223,95 @@
         </div>
 
         <!-- Panel de Historial Acumulado del Colaborador -->
-        {#if (filtroEmpleadoId !== 'todos' || !isAdministrador)}
-            {@const empActive = isAdministrador 
-                ? empleados.find(e => e.authUid === filtroEmpleadoId || e.id === filtroEmpleadoId)
+        {#if filtroEmpleadoId !== "todos" || !isAdministrador}
+            {@const empActive = isAdministrador
+                ? empleados.find(
+                      (e) =>
+                          e.authUid === filtroEmpleadoId ||
+                          e.id === filtroEmpleadoId,
+                  )
                 : currentEmpleado}
-            <div class="mb-lg p-5 rounded-2xl border {cajaMode === 'historico' ? 'bg-gradient-to-r from-emerald-50/80 to-amber-50/40 border-primary/30 shadow-sm' : 'bg-surface-container-low border-outline-variant'} transition-all">
-                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3 border-b border-outline-variant/60">
+            <div
+                class="mb-lg p-5 rounded-2xl border {cajaMode === 'historico'
+                    ? 'bg-gradient-to-r from-emerald-50/80 to-amber-50/40 border-primary/30 shadow-sm'
+                    : 'bg-surface-container-low border-outline-variant'} transition-all"
+            >
+                <div
+                    class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-3 border-b border-outline-variant/60"
+                >
                     <div class="flex items-center gap-3">
-                        <div class="w-12 h-12 rounded-xl bg-primary text-on-primary font-bold flex items-center justify-center text-lg shadow-xs overflow-hidden">
+                        <div
+                            class="w-12 h-12 rounded-xl bg-primary text-on-primary font-bold flex items-center justify-center text-lg shadow-xs overflow-hidden"
+                        >
                             {#if empActive?.photoURL}
-                                <img src={empActive.photoURL} alt={empActive.nombre} class="w-full h-full object-cover" />
+                                <img
+                                    src={empActive.photoURL}
+                                    alt={empActive.nombre}
+                                    class="w-full h-full object-cover"
+                                />
                             {:else}
-                                {(empActive?.nombre || 'E').slice(0, 1)}
+                                {(empActive?.nombre || "E").slice(0, 1)}
                             {/if}
                         </div>
                         <div>
                             <div class="flex items-center gap-2">
-                                <h3 class="font-bold text-title-md text-on-surface">
-                                    {empActive?.nombre || 'Colaborador'} {empActive?.apellidos || ''}
+                                <h3
+                                    class="font-bold text-title-md text-on-surface"
+                                >
+                                    {empActive?.nombre || "Colaborador"}
+                                    {empActive?.apellidos || ""}
                                 </h3>
-                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono {cajaMode === 'historico' ? 'bg-primary text-on-primary' : 'bg-emerald-100 text-emerald-800 border border-emerald-300'}">
-                                    {cajaMode === 'historico' ? 'HISTORIAL ACUMULADO INTEGRAL' : 'TURNO ACTIVO'}
+                                <span
+                                    class="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono {cajaMode ===
+                                    'historico'
+                                        ? 'bg-primary text-on-primary'
+                                        : 'bg-emerald-100 text-emerald-800 border border-emerald-300'}"
+                                >
+                                    {cajaMode === "historico"
+                                        ? "HISTORIAL ACUMULADO INTEGRAL"
+                                        : "TURNO ACTIVO"}
                                 </span>
                             </div>
-                            <p class="text-[11px] text-on-surface-variant mt-0.5">
-                                Cargo: <strong>{empActive?.cargo || empActive?.rol || 'Abogado / Personal'}</strong> • Estado: <span class="text-emerald-700 font-bold">{empActive?.estado || 'Activo'}</span> • Operaciones: <strong>{statsEmpleadoSeleccionado.count}</strong>
+                            <p
+                                class="text-[11px] text-on-surface-variant mt-0.5"
+                            >
+                                Cargo: <strong>
+                                    {empActive?.cargo ||
+                                        empActive?.rol ||
+                                        "Abogado / Personal"}
+                                </strong>
+                                • Estado:
+                                <span class="text-emerald-700 font-bold">
+                                    {empActive?.estado || "Activo"}
+                                </span>
+                                • Operaciones:
+                                <strong>
+                                    {statsEmpleadoSeleccionado.count}
+                                </strong>
                             </p>
                         </div>
                     </div>
 
                     <button
                         type="button"
-                        onclick={() => descargarHistorialEmpleadoPdf(empActive?.authUid || empActive?.id)}
+                        onclick={() =>
+                            descargarHistorialEmpleadoPdf(
+                                empActive?.authUid || empActive?.id,
+                            )}
                         disabled={isDescargandoHistorialEmpleado}
                         class="px-4 py-2 rounded-xl bg-primary text-on-primary hover:bg-primary/90 font-bold text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
                     >
                         {#if isDescargandoHistorialEmpleado}
-                            <span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+                            <span
+                                class="material-symbols-outlined text-[16px] animate-spin"
+                            >
+                                progress_activity
+                            </span>
                             <span>Generando...</span>
                         {:else}
-                            <span class="material-symbols-outlined text-[16px]">file_download</span>
+                            <span class="material-symbols-outlined text-[16px]">
+                                file_download
+                            </span>
                             <span>Exportar Historial Completo (PDF)</span>
                         {/if}
                     </button>
@@ -1061,135 +1319,245 @@
 
                 <!-- 4 Tarjetas de Métricas del Empleado (Incluyendo Capital) -->
                 <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
-                    <div class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs">
-                        <div class="text-[10px] font-bold uppercase text-emerald-800 flex items-center justify-between">
+                    <div
+                        class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs"
+                    >
+                        <div
+                            class="text-[10px] font-bold uppercase text-emerald-800 flex items-center justify-between"
+                        >
                             <span>Ingresos Totales</span>
-                            <span class="material-symbols-outlined text-[15px] text-emerald-600">trending_up</span>
+                            <span
+                                class="material-symbols-outlined text-[15px] text-emerald-600"
+                            >
+                                trending_up
+                            </span>
                         </div>
                         <div class="font-bold text-lg text-emerald-700 mt-1">
-                            {formatCurrency(statsEmpleadoSeleccionado.totalIngresos)}
+                            {formatCurrency(
+                                statsEmpleadoSeleccionado.totalIngresos,
+                            )}
                         </div>
-                        <div class="text-[10px] text-on-surface-variant/70 mt-0.5">
+                        <div
+                            class="text-[10px] text-on-surface-variant/70 mt-0.5"
+                        >
                             Honorarios + Capital Aportado
                         </div>
                     </div>
 
-                    <div class="p-3 bg-white rounded-xl border border-amber-300 shadow-2xs bg-amber-50/30">
-                        <div class="text-[10px] font-bold uppercase text-amber-800 flex items-center justify-between">
+                    <div
+                        class="p-3 bg-white rounded-xl border border-amber-300 shadow-2xs bg-amber-50/30"
+                    >
+                        <div
+                            class="text-[10px] font-bold uppercase text-amber-800 flex items-center justify-between"
+                        >
                             <span>Capital Contabilizado</span>
-                            <span class="material-symbols-outlined text-[15px] text-amber-600">account_balance_wallet</span>
+                            <span
+                                class="material-symbols-outlined text-[15px] text-amber-600"
+                            >
+                                account_balance_wallet
+                            </span>
                         </div>
                         <div class="font-bold text-lg text-amber-700 mt-1">
-                            {formatCurrency(statsEmpleadoSeleccionado.ingresosCapital)}
+                            {formatCurrency(
+                                statsEmpleadoSeleccionado.ingresosCapital,
+                            )}
                         </div>
                         <div class="text-[10px] text-amber-800/80 mt-0.5">
                             Fondo Admin para Operaciones
                         </div>
                     </div>
 
-                    <div class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs">
-                        <div class="text-[10px] font-bold uppercase text-red-800 flex items-center justify-between">
+                    <div
+                        class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs"
+                    >
+                        <div
+                            class="text-[10px] font-bold uppercase text-red-800 flex items-center justify-between"
+                        >
                             <span>Egresos Totales</span>
-                            <span class="material-symbols-outlined text-[15px] text-red-600">trending_down</span>
+                            <span
+                                class="material-symbols-outlined text-[15px] text-red-600"
+                            >
+                                trending_down
+                            </span>
                         </div>
                         <div class="font-bold text-lg text-red-700 mt-1">
-                            {formatCurrency(statsEmpleadoSeleccionado.totalEgresos)}
+                            {formatCurrency(
+                                statsEmpleadoSeleccionado.totalEgresos,
+                            )}
                         </div>
-                        <div class="text-[10px] text-on-surface-variant/70 mt-0.5">
+                        <div
+                            class="text-[10px] text-on-surface-variant/70 mt-0.5"
+                        >
                             Gastos y compras registrados
                         </div>
                     </div>
 
-                    <div class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs {statsEmpleadoSeleccionado.balance >= 0 ? 'border-primary/40' : 'border-red-300'}">
-                        <div class="text-[10px] font-bold uppercase text-on-surface-variant flex items-center justify-between">
+                    <div
+                        class="p-3 bg-white rounded-xl border border-outline-variant shadow-2xs {statsEmpleadoSeleccionado.balance >=
+                        0
+                            ? 'border-primary/40'
+                            : 'border-red-300'}"
+                    >
+                        <div
+                            class="text-[10px] font-bold uppercase text-on-surface-variant flex items-center justify-between"
+                        >
                             <span>Balance Acumulado</span>
-                            <span class="material-symbols-outlined text-[15px] {statsEmpleadoSeleccionado.balance >= 0 ? 'text-primary' : 'text-red-500'}">balance</span>
+                            <span
+                                class="material-symbols-outlined text-[15px] {statsEmpleadoSeleccionado.balance >=
+                                0
+                                    ? 'text-primary'
+                                    : 'text-red-500'}"
+                            >
+                                balance
+                            </span>
                         </div>
-                        <div class="font-bold text-lg {statsEmpleadoSeleccionado.balance >= 0 ? 'text-primary' : 'text-red-600'} mt-1">
+                        <div
+                            class="font-bold text-lg {statsEmpleadoSeleccionado.balance >=
+                            0
+                                ? 'text-primary'
+                                : 'text-red-600'} mt-1"
+                        >
                             {formatCurrency(statsEmpleadoSeleccionado.balance)}
                         </div>
-                        <div class="text-[10px] text-on-surface-variant/70 mt-0.5">
+                        <div
+                            class="text-[10px] text-on-surface-variant/70 mt-0.5"
+                        >
                             Saldos pendientes o liquidados
                         </div>
                     </div>
                 </div>
 
-                <div class="mt-3 text-[11px] text-emerald-900 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg flex items-center gap-2">
-                    <span class="material-symbols-outlined text-[16px] text-emerald-700 shrink-0">verified</span>
-                    <span><strong>Auditoría Contable Activa:</strong> El Capital otorgado por Administración está 100% contabilizado en los ingresos y en el balance de este colaborador.</span>
+                <div
+                    class="mt-3 text-[11px] text-emerald-900 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg flex items-center gap-2"
+                >
+                    <span
+                        class="material-symbols-outlined text-[16px] text-emerald-700 shrink-0"
+                    >
+                        verified
+                    </span>
+                    <span>
+                        <strong>Auditoría Contable Activa:</strong> El Capital otorgado
+                        por Administración está 100% contabilizado en los ingresos
+                        y en el balance de este colaborador.
+                    </span>
                 </div>
             </div>
         {/if}
         <!-- Dashboard Overview (Bento Grid) -->
-        <div class="grid grid-cols-12 gap-lg mb-2xl">
+        <div class="grid grid-cols-12 gap-md lg:gap-lg mb-2xl">
             <!-- Ingresos Total Card -->
             <div
-                class="col-span-12 md:col-span-4 bg-white/80 backdrop-blur-md border border-outline-variant p-lg rounded-2xl shadow-sm relative overflow-hidden group"
+                class="col-span-12 sm:col-span-6 xl:col-span-3 bg-white/80 backdrop-blur-md border border-outline-variant p-lg rounded-2xl shadow-sm relative overflow-hidden group"
             >
                 <div
                     class="absolute top-0 right-0 p-lg opacity-10 group-hover:scale-110 transition-transform"
                 >
                     <span
                         class="material-symbols-outlined text-[64px] text-primary"
-                        >trending_up</span
                     >
+                        trending_up
+                    </span>
                 </div>
-                <div class="flex items-center gap-sm text-primary mb-md">
-                    <span class="material-symbols-outlined"
-                        >account_balance</span
-                    >
+                <div class="flex items-center gap-sm text-primary mb-sm">
+                    <span class="material-symbols-outlined">
+                        account_balance
+                    </span>
                     <span
                         class="font-bold text-label-sm uppercase tracking-wider"
-                        >Ingresos Totales</span
                     >
+                        Ingresos Totales
+                    </span>
                 </div>
-                <div class="font-display-lg text-display-lg text-on-surface">
+                <div class="font-display-lg text-headline-lg lg:text-display-md text-on-surface">
                     {formatCurrency(totalIngresos)}
+                </div>
+                <div class="text-[11px] text-on-surface-variant mt-2 font-medium">
+                    Servicios: {formatCurrency(totalHonorarios)} + Capital: <strong class="text-amber-700">{formatCurrency(totalCapital)}</strong>
+                </div>
+            </div>
+
+            <!-- Capital Contabilizado Card -->
+            <div
+                class="col-span-12 sm:col-span-6 xl:col-span-3 bg-gradient-to-br from-amber-50/90 to-white border border-amber-300 p-lg rounded-2xl shadow-sm relative overflow-hidden group"
+            >
+                <div
+                    class="absolute top-0 right-0 p-lg opacity-15 group-hover:scale-110 transition-transform"
+                >
+                    <span
+                        class="material-symbols-outlined text-[64px] text-amber-600"
+                    >
+                        account_balance_wallet
+                    </span>
+                </div>
+                <div class="flex items-center gap-sm text-amber-800 mb-sm">
+                    <span class="material-symbols-outlined text-amber-600">
+                        savings
+                    </span>
+                    <span
+                        class="font-bold text-label-sm uppercase tracking-wider"
+                    >
+                        Capital en Bóveda
+                    </span>
+                </div>
+                <div class="font-display-lg text-headline-lg lg:text-display-md text-amber-800">
+                    {formatCurrency(totalCapital)}
+                </div>
+                <div class="text-[11px] text-amber-800/80 mt-2 font-bold">
+                    Contabilizado al 100% en Ingresos y Saldo
                 </div>
             </div>
 
             <!-- Egresos Total Card -->
             <div
-                class="col-span-12 md:col-span-4 bg-white/80 backdrop-blur-md border border-outline-variant p-lg rounded-2xl shadow-sm relative overflow-hidden group"
+                class="col-span-12 sm:col-span-6 xl:col-span-3 bg-white/80 backdrop-blur-md border border-outline-variant p-lg rounded-2xl shadow-sm relative overflow-hidden group"
             >
                 <div
                     class="absolute top-0 right-0 p-lg opacity-10 group-hover:scale-110 transition-transform"
                 >
                     <span
                         class="material-symbols-outlined text-[64px] text-error"
-                        >trending_down</span
                     >
+                        trending_down
+                    </span>
                 </div>
-                <div class="flex items-center gap-sm text-error mb-md">
+                <div class="flex items-center gap-sm text-error mb-sm">
                     <span class="material-symbols-outlined">payments</span>
                     <span
                         class="font-bold text-label-sm uppercase tracking-wider"
-                        >Egresos Totales</span
                     >
+                        Egresos Totales
+                    </span>
                 </div>
-                <div class="font-display-lg text-display-lg text-on-surface">
+                <div class="font-display-lg text-headline-lg lg:text-display-md text-on-surface">
                     {formatCurrency(totalEgresos)}
+                </div>
+                <div class="text-[11px] text-on-surface-variant mt-2 font-medium">
+                    Gastos, aranceles y compras operativas
                 </div>
             </div>
 
             <!-- Net Profit Card -->
             <div
-                class="col-span-12 md:col-span-4 {utilidadNeta >= 0
+                class="col-span-12 sm:col-span-6 xl:col-span-3 {utilidadNeta >= 0
                     ? 'bg-primary'
                     : 'bg-error'} text-on-primary p-lg rounded-2xl shadow-xl relative overflow-hidden transition-colors"
             >
                 <div class="relative z-10">
                     <div
-                        class="flex items-center gap-sm text-primary-fixed mb-md"
+                        class="flex items-center gap-sm text-primary-fixed mb-sm"
                     >
-                        <span class="material-symbols-outlined">savings</span>
+                        <span class="material-symbols-outlined">balance</span>
                         <span
                             class="font-bold text-label-sm uppercase tracking-wider"
-                            >Utilidad Neta</span
                         >
+                            Saldo Neto en Bóveda
+                        </span>
                     </div>
-                    <div class="font-display-lg text-display-lg">
+                    <div class="font-display-lg text-headline-lg lg:text-display-md">
                         {formatCurrency(utilidadNeta)}
+                    </div>
+                    <div class="text-[11px] opacity-85 mt-2 font-medium">
+                        (Ingresos + Capital) − Egresos
                     </div>
                 </div>
             </div>
@@ -1227,29 +1595,42 @@
                         >
                             <button
                                 type="button"
-                                onclick={() => (formTipo = "Ingreso")}
+                                onclick={() => {
+                                    formTipo = "Ingreso";
+                                    if (["Procesos", "Insumos de Oficina", "Transporte / Pasajes", "Sueldos", "Impuestos"].includes(formCategoria)) {
+                                        formCategoria = "Honorarios";
+                                    }
+                                }}
                                 class="flex-1 py-sm rounded-lg font-bold transition-all {formTipo ===
                                 'Ingreso'
                                     ? 'bg-primary text-on-primary shadow-sm'
                                     : 'text-on-surface-variant hover:bg-surface-container-high'}"
-                                >Ingreso</button
                             >
+                                Ingreso
+                            </button>
                             <button
                                 type="button"
-                                onclick={() => (formTipo = "Egreso")}
+                                onclick={() => {
+                                    formTipo = "Egreso";
+                                    if (["Honorarios", "Capital", "Trámites", "Consultas", "Alquileres"].includes(formCategoria)) {
+                                        formCategoria = "Procesos";
+                                    }
+                                }}
                                 class="flex-1 py-sm rounded-lg font-bold transition-all {formTipo ===
                                 'Egreso'
                                     ? 'bg-error text-on-error shadow-sm'
                                     : 'text-on-surface-variant hover:bg-surface-container-high'}"
-                                >Gasto</button
                             >
+                                Gasto
+                            </button>
                         </div>
 
                         <div>
                             <label
                                 class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                >Monto (Bs.)</label
                             >
+                                Monto (Bs.)
+                            </label>
                             <input
                                 bind:value={formMonto}
                                 type="number"
@@ -1263,8 +1644,9 @@
                         <div>
                             <label
                                 class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                >Concepto</label
                             >
+                                Concepto
+                            </label>
                             <input
                                 bind:value={formConcepto}
                                 type="text"
@@ -1277,33 +1659,66 @@
                         <div>
                             <label
                                 class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                >Categoría</label
                             >
+                                Categoría
+                            </label>
                             <select
                                 bind:value={formCategoria}
                                 class="w-full bg-background border-none rounded-xl py-sm px-md text-body-md focus:ring-2 focus:ring-primary/20 transition-all"
                             >
                                 {#if formTipo === "Ingreso"}
-                                    <option value="Honorarios">Honorarios Profesionales</option>
-                                    <option value="Capital">Capital (Aporte Admin a Empleados / Caja)</option>
-                                    <option value="Trámites">Trámites y Gestiones</option>
-                                    <option value="Consultas">Consultas Legales</option>
-                                    <option value="Alquileres">Alquileres / Arriendos</option>
+                                    <option value="Honorarios">
+                                        Honorarios Profesionales
+                                    </option>
+                                    <option value="Capital">
+                                        Capital (Aporte Admin a Empleados /
+                                        Caja)
+                                    </option>
+                                    <option value="Trámites">
+                                        Trámites y Gestiones
+                                    </option>
+                                    <option value="Consultas">
+                                        Consultas Legales
+                                    </option>
+                                    <option value="Alquileres">
+                                        Alquileres / Arriendos
+                                    </option>
                                     <option value="Otro">Otro</option>
                                 {:else}
-                                    <option value="Procesos">Gastos de Procesos / Aranceles</option>
-                                    <option value="Insumos de Oficina">Insumos de Oficina</option>
-                                    <option value="Transporte / Pasajes">Transporte / Viáticos</option>
-                                    <option value="Sueldos">Sueldos y Adelantos</option>
-                                    <option value="Impuestos">Impuestos / Tasas</option>
+                                    <option value="Procesos">
+                                        Gastos de Procesos / Aranceles
+                                    </option>
+                                    <option value="Insumos de Oficina">
+                                        Insumos de Oficina
+                                    </option>
+                                    <option value="Transporte / Pasajes">
+                                        Transporte / Viáticos
+                                    </option>
+                                    <option value="Sueldos">
+                                        Sueldos y Adelantos
+                                    </option>
+                                    <option value="Impuestos">
+                                        Impuestos / Tasas
+                                    </option>
                                     <option value="Otro">Otro</option>
                                 {/if}
                             </select>
                             {#if formTipo === "Ingreso" && formCategoria === "Capital"}
-                                <div class="mt-2 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2">
-                                    <span class="material-symbols-outlined text-[18px] text-amber-600 shrink-0">account_balance</span>
+                                <div
+                                    class="mt-2 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2"
+                                >
+                                    <span
+                                        class="material-symbols-outlined text-[18px] text-amber-600 shrink-0"
+                                    >
+                                        account_balance
+                                    </span>
                                     <div>
-                                        <strong class="font-bold">Aporte de Capital:</strong> Fondo otorgado por el Administrador. Se contabiliza plenamente como Ingreso y suma a todos los totales de caja, balances y reportes.
+                                        <strong class="font-bold">
+                                            Aporte de Capital:
+                                        </strong> Fondo otorgado por el Administrador.
+                                        Se contabiliza plenamente como Ingreso y
+                                        suma a todos los totales de caja, balances
+                                        y reportes.
                                     </div>
                                 </div>
                             {/if}
@@ -1322,8 +1737,9 @@
                         <div>
                             <label
                                 class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                >Recibo / Factura (Foto)</label
                             >
+                                Recibo / Factura (Foto)
+                            </label>
                             <input
                                 bind:this={fileInputRef}
                                 type="file"
@@ -1341,15 +1757,16 @@
                                 {#if formReciboFile}
                                     <span
                                         class="material-symbols-outlined text-primary"
-                                        >check_circle</span
                                     >
-                                    <span class="text-primary truncate"
-                                        >{formReciboFile.name}</span
-                                    >
+                                        check_circle
+                                    </span>
+                                    <span class="text-primary truncate">
+                                        {formReciboFile.name}
+                                    </span>
                                 {:else}
-                                    <span class="material-symbols-outlined"
-                                        >add_a_photo</span
-                                    >
+                                    <span class="material-symbols-outlined">
+                                        add_a_photo
+                                    </span>
                                     <span>Tomar Foto / Subir Archivo</span>
                                 {/if}
                             </button>
@@ -1363,12 +1780,13 @@
                             {#if isSubmitting}
                                 <span
                                     class="material-symbols-outlined animate-spin"
-                                    >progress_activity</span
-                                > Guardando...
+                                >
+                                    progress_activity
+                                </span> Guardando...
                             {:else}
-                                <span class="material-symbols-outlined"
-                                    >save</span
-                                > Guardar Transacción
+                                <span class="material-symbols-outlined">
+                                    save
+                                </span> Guardar Transacción
                             {/if}
                         </button>
                     </form>
@@ -1389,8 +1807,9 @@
                         <div>
                             <label
                                 class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                >Concepto del Cobro</label
                             >
+                                Concepto del Cobro
+                            </label>
                             <input
                                 bind:value={recConcepto}
                                 type="text"
@@ -1404,8 +1823,9 @@
                             <div>
                                 <label
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Monto Mensual</label
                                 >
+                                    Monto Mensual
+                                </label>
                                 <input
                                     bind:value={recMonto}
                                     type="number"
@@ -1418,8 +1838,9 @@
                             <div>
                                 <label
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Día de Cobro</label
                                 >
+                                    Día de Cobro
+                                </label>
                                 <input
                                     bind:value={recDiaCobro}
                                     type="number"
@@ -1435,8 +1856,9 @@
                         <div>
                             <label
                                 class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                >Inquilino / Cliente</label
                             >
+                                Inquilino / Cliente
+                            </label>
                             <input
                                 bind:value={recCliente}
                                 type="text"
@@ -1449,9 +1871,9 @@
                         <div
                             class="p-sm bg-primary/10 rounded-lg text-label-sm text-primary-fixed-variant flex items-start gap-sm"
                         >
-                            <span class="material-symbols-outlined text-[16px]"
-                                >info</span
-                            >
+                            <span class="material-symbols-outlined text-[16px]">
+                                info
+                            </span>
                             <p>
                                 Se creará automáticamente un evento recordatorio
                                 en el calendario cada mes para este cobro.
@@ -1466,12 +1888,13 @@
                             {#if isSubmitting}
                                 <span
                                     class="material-symbols-outlined animate-spin"
-                                    >progress_activity</span
-                                > Programando...
+                                >
+                                    progress_activity
+                                </span> Programando...
                             {:else}
-                                <span class="material-symbols-outlined"
-                                    >calendar_add_on</span
-                                > Crear Cobro Recurrente
+                                <span class="material-symbols-outlined">
+                                    calendar_add_on
+                                </span> Crear Cobro Recurrente
                             {/if}
                         </button>
                     </form>
@@ -1502,46 +1925,54 @@
                                     >
                                         <th
                                             class="px-lg py-md font-bold text-label-md text-on-surface-variant uppercase tracking-wider"
-                                            >Fecha</th
                                         >
+                                            Fecha
+                                        </th>
                                         <th
                                             class="px-lg py-md font-bold text-label-md text-on-surface-variant uppercase tracking-wider"
-                                            >Concepto</th
                                         >
+                                            Concepto
+                                        </th>
                                         <th
                                             class="px-lg py-md font-bold text-label-md text-on-surface-variant uppercase tracking-wider"
-                                            >Categoría</th
                                         >
+                                            Categoría
+                                        </th>
                                         <th
                                             class="px-lg py-md font-bold text-label-md text-on-surface-variant uppercase tracking-wider"
-                                            >Monto</th
                                         >
+                                            Monto
+                                        </th>
                                         <th
                                             class="px-lg py-md font-bold text-label-md text-on-surface-variant uppercase tracking-wider"
-                                            >Comprobante</th
                                         >
+                                            Comprobante
+                                        </th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-outline-variant">
                                     {#if loading}
-                                        <tr
-                                            ><td
+                                        <tr>
+                                            <td
                                                 colspan="5"
                                                 class="text-center p-xl"
-                                                ><span
+                                            >
+                                                <span
                                                     class="material-symbols-outlined animate-spin text-primary text-[32px]"
-                                                    >progress_activity</span
-                                                ></td
-                                            ></tr
-                                        >
+                                                >
+                                                    progress_activity
+                                                </span>
+                                            </td>
+                                        </tr>
                                     {:else if transaccionesPermitidas.length === 0}
-                                        <tr
-                                            ><td
+                                        <tr>
+                                            <td
                                                 colspan="5"
                                                 class="text-center p-xl text-on-surface-variant"
-                                                >No hay movimientos registrados.</td
-                                            ></tr
-                                        >
+                                            >
+                                                No hay movimientos registrados.
+                                            </td>
+                                        </tr>
                                     {:else}
                                         {#each transaccionesPermitidas as trx}
                                             {@const trxDate = trx.fechaHora
@@ -1559,14 +1990,15 @@
                                                     )} <br />
                                                     <span
                                                         class="text-[11px] opacity-70"
-                                                        >{trxDate.toLocaleTimeString(
+                                                    >
+                                                        {trxDate.toLocaleTimeString(
                                                             "es-BO",
                                                             {
                                                                 hour: "2-digit",
                                                                 minute: "2-digit",
                                                             },
-                                                        )}</span
-                                                    >
+                                                        )}
+                                                    </span>
                                                 </td>
                                                 <td
                                                     class="px-lg py-md font-bold text-on-surface"
@@ -1584,8 +2016,9 @@
                                                         >
                                                             <span
                                                                 class="material-symbols-outlined text-[12px]"
-                                                                >person</span
                                                             >
+                                                                person
+                                                            </span>
                                                             {creador
                                                                 ? creador.nombre
                                                                 : "Empleado"}
@@ -1595,18 +2028,23 @@
                                                 <td
                                                     class="px-lg py-md text-label-sm text-on-surface-variant"
                                                 >
-                                                    {#if trx.categoria === 'Capital' || trx.esCapital}
+                                                    {#if isCapitalTx(trx)}
                                                         <span
                                                             class="bg-amber-100 text-amber-900 border border-amber-300 font-bold px-2 py-0.5 rounded-full inline-flex items-center gap-1 text-[11px] shadow-2xs"
                                                         >
-                                                            <span class="material-symbols-outlined text-[13px] text-amber-700">account_balance_wallet</span>
+                                                            <span
+                                                                class="material-symbols-outlined text-[13px] text-amber-700"
+                                                            >
+                                                                account_balance_wallet
+                                                            </span>
                                                             Capital (Aporte)
                                                         </span>
                                                     {:else}
                                                         <span
                                                             class="bg-surface-container px-2 py-1 rounded-full border border-outline-variant/30"
-                                                            >{trx.categoria}</span
                                                         >
+                                                            {trx.categoria}
+                                                        </span>
                                                     {/if}
                                                 </td>
                                                 <td
@@ -1622,13 +2060,26 @@
                                                             trx.monto,
                                                         )}
                                                     </div>
-                                                    {#if trx.categoria === 'Capital' || trx.esCapital}
-                                                        <span class="text-[10px] text-amber-700 font-bold block">+ Capital Contabilizado</span>
+                                                    {#if isCapitalTx(trx)}
+                                                        <span
+                                                            class="text-[10px] text-amber-700 font-bold block"
+                                                        >
+                                                            + Capital
+                                                            Contabilizado
+                                                        </span>
                                                     {/if}
                                                     {#if trx.cerrado}
-                                                        <span class="text-[9px] bg-surface-container text-outline px-1.5 py-0.5 rounded font-mono inline-block mt-0.5">Liquidado en Cierre</span>
+                                                        <span
+                                                            class="text-[9px] bg-surface-container text-outline px-1.5 py-0.5 rounded font-mono inline-block mt-0.5"
+                                                        >
+                                                            Liquidado en Cierre
+                                                        </span>
                                                     {:else}
-                                                        <span class="text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded font-mono font-bold inline-block mt-0.5">Turno Activo</span>
+                                                        <span
+                                                            class="text-[9px] bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded font-mono font-bold inline-block mt-0.5"
+                                                        >
+                                                            Turno Activo
+                                                        </span>
                                                     {/if}
                                                 </td>
                                                 <td
@@ -1643,8 +2094,9 @@
                                                         >
                                                             <span
                                                                 class="material-symbols-outlined text-[18px]"
-                                                                >receipt_long</span
                                                             >
+                                                                receipt_long
+                                                            </span>
                                                         </a>
                                                     {/if}
                                                     {#if canEditTx(trx)}
@@ -1656,8 +2108,9 @@
                                                         >
                                                             <span
                                                                 class="material-symbols-outlined text-[18px]"
-                                                                >edit</span
                                                             >
+                                                                edit
+                                                            </span>
                                                         </button>
                                                     {:else}
                                                         <button
@@ -1667,8 +2120,9 @@
                                                         >
                                                             <span
                                                                 class="material-symbols-outlined text-[18px]"
-                                                                >edit_off</span
                                                             >
+                                                                edit_off
+                                                            </span>
                                                         </button>
                                                     {/if}
                                                 </td>
@@ -1687,15 +2141,26 @@
                                     onclick={loadMore}
                                     class="bg-surface-container-high hover:bg-surface-variant text-on-surface py-2 px-5 rounded-full font-bold transition-colors shadow-sm text-xs cursor-pointer flex items-center gap-1.5"
                                 >
-                                    <span class="material-symbols-outlined text-[16px]">expand_more</span>
+                                    <span
+                                        class="material-symbols-outlined text-[16px]"
+                                    >
+                                        expand_more
+                                    </span>
                                     <span>Cargar +150 movimientos</span>
                                 </button>
                                 <button
                                     onclick={cargarTodoElHistorial}
                                     class="bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 py-2 px-5 rounded-full font-bold transition-colors shadow-sm text-xs cursor-pointer flex items-center gap-1.5"
                                 >
-                                    <span class="material-symbols-outlined text-[16px]">all_inclusive</span>
-                                    <span>Cargar Todo el Historial Acumulado (Sin Límite)</span>
+                                    <span
+                                        class="material-symbols-outlined text-[16px]"
+                                    >
+                                        all_inclusive
+                                    </span>
+                                    <span>
+                                        Cargar Todo el Historial Acumulado (Sin
+                                        Límite)
+                                    </span>
                                 </button>
                             </div>
                         {/if}
@@ -1714,8 +2179,9 @@
                                 >
                                     <span
                                         class="material-symbols-outlined text-primary"
-                                        >inventory_2</span
                                     >
+                                        inventory_2
+                                    </span>
                                     Historial de Cierres de Caja
                                 </h3>
                                 <p
@@ -1731,9 +2197,12 @@
                             >
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >add_circle</span
                                 >
-                                {isAdministrador ? "Nuevo Cierre" : "Cerrar Mi Caja"}
+                                    add_circle
+                                </span>
+                                {isAdministrador
+                                    ? "Nuevo Cierre"
+                                    : "Cerrar Mi Caja"}
                             </button>
                         </div>
 
@@ -1742,8 +2211,9 @@
                                 <div class="text-center py-12 px-4">
                                     <span
                                         class="material-symbols-outlined text-[48px] text-outline/50 mb-2 block"
-                                        >receipt_long</span
                                     >
+                                        receipt_long
+                                    </span>
                                     <h4
                                         class="font-bold text-body-lg text-on-surface"
                                     >
@@ -1782,18 +2252,27 @@
                                                         {cierre.folio ||
                                                             "CORTE-001"}
                                                     </span>
-                                                    {#if cierre.tipoCierre === 'INDIVIDUAL'}
+                                                    {#if cierre.tipoCierre === "INDIVIDUAL"}
                                                         <span
                                                             class="text-[11px] font-bold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200 flex items-center gap-1"
                                                         >
-                                                            <span class="material-symbols-outlined text-[13px]">person</span>
-                                                            Caja: {cierre.empleadoObjetivoNombre || 'Empleado'}
+                                                            <span
+                                                                class="material-symbols-outlined text-[13px]"
+                                                            >
+                                                                person
+                                                            </span>
+                                                            Caja: {cierre.empleadoObjetivoNombre ||
+                                                                "Empleado"}
                                                         </span>
                                                     {:else}
                                                         <span
                                                             class="text-[11px] font-bold text-purple-800 bg-purple-50 px-2.5 py-0.5 rounded-full border border-purple-200 flex items-center gap-1"
                                                         >
-                                                            <span class="material-symbols-outlined text-[13px]">groups</span>
+                                                            <span
+                                                                class="material-symbols-outlined text-[13px]"
+                                                            >
+                                                                groups
+                                                            </span>
                                                             Cierre General (Todos)
                                                         </span>
                                                     {/if}
@@ -1806,8 +2285,8 @@
                                                 <div
                                                     class="text-label-sm text-on-surface-variant flex items-center gap-2"
                                                 >
-                                                    <span
-                                                        >{fechaC.toLocaleDateString(
+                                                    <span>
+                                                        {fechaC.toLocaleDateString(
                                                             "es-BO",
                                                         )} - {fechaC.toLocaleTimeString(
                                                             "es-BO",
@@ -1815,16 +2294,17 @@
                                                                 hour: "2-digit",
                                                                 minute: "2-digit",
                                                             },
-                                                        )}</span
-                                                    >
+                                                        )}
+                                                    </span>
                                                     <span>•</span>
-                                                    <span
-                                                        >Por: <strong
+                                                    <span>
+                                                        Por: <strong
                                                             class="text-on-surface"
-                                                            >{cierre.cerradoPorNombre ||
-                                                                "Admin"}</strong
-                                                        ></span
-                                                    >
+                                                        >
+                                                            {cierre.cerradoPorNombre ||
+                                                                "Admin"}
+                                                        </strong>
+                                                    </span>
                                                 </div>
                                                 <div
                                                     class="text-xs text-on-surface-variant/80 italic line-clamp-1"
@@ -1874,8 +2354,9 @@
                                                     >
                                                         <span
                                                             class="material-symbols-outlined text-[20px]"
-                                                            >visibility</span
                                                         >
+                                                            visibility
+                                                        </span>
                                                     </button>
                                                     <button
                                                         onclick={() =>
@@ -1887,8 +2368,9 @@
                                                     >
                                                         <span
                                                             class="material-symbols-outlined text-[20px]"
-                                                            >picture_as_pdf</span
                                                         >
+                                                            picture_as_pdf
+                                                        </span>
                                                     </button>
                                                 </div>
                                             </div>
@@ -1951,17 +2433,18 @@
                                                 >
                                                     <span
                                                         class="material-symbols-outlined text-[14px]"
-                                                        >event</span
                                                     >
+                                                        event
+                                                    </span>
                                                     Día {contrato.diaCobro}
                                                 </span>
                                             </div>
                                             <p
                                                 class="text-label-md text-on-surface-variant mb-xs"
                                             >
-                                                <span class="font-bold"
-                                                    >Cliente:</span
-                                                >
+                                                <span class="font-bold">
+                                                    Cliente:
+                                                </span>
                                                 {contrato.cliente}
                                             </p>
                                         </div>
@@ -1970,10 +2453,9 @@
                                         >
                                             <span
                                                 class="font-bold text-headline-md text-primary"
-                                                >{formatCurrency(
-                                                    contrato.monto,
-                                                )}</span
                                             >
+                                                {formatCurrency(contrato.monto)}
+                                            </span>
                                             <span
                                                 class="px-2 py-1 rounded-full text-[10px] font-bold uppercase {estado ===
                                                 'VENCIDO'
@@ -2026,8 +2508,9 @@
                         'Ingreso'
                             ? 'bg-primary text-on-primary shadow-sm'
                             : 'text-on-surface-variant hover:bg-surface-container-high'}"
-                        >Ingreso</button
                     >
+                        Ingreso
+                    </button>
                     <button
                         type="button"
                         onclick={() => (editTipo = "Egreso")}
@@ -2035,14 +2518,16 @@
                         'Egreso'
                             ? 'bg-error text-on-error shadow-sm'
                             : 'text-on-surface-variant hover:bg-surface-container-high'}"
-                        >Gasto</button
                     >
+                        Gasto
+                    </button>
                 </div>
                 <div>
                     <label
                         class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                        >Monto (Bs.)</label
                     >
+                        Monto (Bs.)
+                    </label>
                     <input
                         bind:value={editMonto}
                         type="number"
@@ -2053,8 +2538,9 @@
                 <div>
                     <label
                         class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                        >Concepto</label
                     >
+                        Concepto
+                    </label>
                     <input
                         bind:value={editConcepto}
                         type="text"
@@ -2064,8 +2550,9 @@
                 <div>
                     <label
                         class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                        >Categoría</label
                     >
+                        Categoría
+                    </label>
                     <input
                         bind:value={editCategoria}
                         type="text"
@@ -2079,8 +2566,9 @@
                 <button
                     onclick={() => (editingTx = null)}
                     class="px-6 py-2 rounded-xl font-bold text-label-md text-on-surface-variant hover:bg-surface-container transition-colors"
-                    >Cancelar</button
                 >
+                    Cancelar
+                </button>
                 <button
                     onclick={saveEditTx}
                     disabled={isSavingEdit}
@@ -2128,8 +2616,9 @@
                 <div>
                     <label
                         class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                        >Desde</label
                     >
+                        Desde
+                    </label>
                     <input
                         bind:value={reportInicio}
                         type="date"
@@ -2139,8 +2628,9 @@
                 <div>
                     <label
                         class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                        >Hasta</label
                     >
+                        Hasta
+                    </label>
                     <input
                         bind:value={reportFin}
                         type="date"
@@ -2154,8 +2644,9 @@
                 <button
                     onclick={() => (isReportModalOpen = false)}
                     class="px-6 py-2 rounded-xl font-bold text-label-md text-on-surface-variant hover:bg-surface-container transition-colors"
-                    >Cancelar</button
                 >
+                    Cancelar
+                </button>
                 <button
                     onclick={handleGenerateReport}
                     disabled={isGeneratingReport}
@@ -2164,12 +2655,13 @@
                     {#if isGeneratingReport}
                         <span
                             class="material-symbols-outlined animate-spin text-[18px]"
-                            >progress_activity</span
-                        > Generando...
+                        >
+                            progress_activity
+                        </span> Generando...
                     {:else}
-                        <span class="material-symbols-outlined text-[18px]"
-                            >picture_as_pdf</span
-                        > Descargar PDF
+                        <span class="material-symbols-outlined text-[18px]">
+                            picture_as_pdf
+                        </span> Descargar PDF
                     {/if}
                 </button>
             </div>
@@ -2181,91 +2673,175 @@
 {#if isCerrarCajaModalOpen}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 md:p-6 overflow-y-auto">
-        <div class="bg-surface rounded-3xl w-full max-w-4xl shadow-2xl border border-outline-variant overflow-hidden flex flex-col max-h-[92vh]">
-            
+    <div
+        class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 md:p-6 overflow-y-auto"
+    >
+        <div
+            class="bg-surface rounded-3xl w-full max-w-4xl shadow-2xl border border-outline-variant overflow-hidden flex flex-col max-h-[92vh]"
+        >
             <!-- Modal Header -->
-            <div class="px-6 py-5 border-b border-outline-variant bg-surface-container-low flex justify-between items-start shrink-0">
+            <div
+                class="px-6 py-5 border-b border-outline-variant bg-surface-container-low flex justify-between items-start shrink-0"
+            >
                 <div>
                     <div class="flex items-center gap-2 mb-1">
                         {#if isAdministrador}
-                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-primary text-on-primary">
+                            <span
+                                class="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-primary text-on-primary"
+                            >
                                 Auditoría de Administración General
                             </span>
                         {:else}
-                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-emerald-600 text-white">
+                            <span
+                                class="px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wider uppercase bg-emerald-600 text-white"
+                            >
                                 Cierre de Mi Caja
                             </span>
                         {/if}
-                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/10 text-amber-700 border border-amber-300">
+                        <span
+                            class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-500/10 text-amber-700 border border-amber-300"
+                        >
                             Corte Oficial
                         </span>
                     </div>
                     <h3 class="font-bold text-headline-md text-on-surface">
-                        {isAdministrador ? (tipoCierreSeleccionado === 'INDIVIDUAL' ? 'Cierre de Caja por Empleado' : 'Cierre de Caja General') : 'Cierre de Mi Caja Personal'}
+                        {isAdministrador
+                            ? tipoCierreSeleccionado === "INDIVIDUAL"
+                                ? "Cierre de Caja por Empleado"
+                                : "Cierre de Caja General"
+                            : "Cierre de Mi Caja Personal"}
                     </h3>
                     <p class="text-xs text-on-surface-variant mt-0.5">
-                        {isAdministrador 
-                            ? 'Selecciona si deseas cerrar la caja de un empleado en particular o liquidar todas las cuentas en un cierre general.'
-                            : 'Al confirmar, tu turno se cerrará, tu balance quedará en Bs. 0.00 y se archivarán los trámites finalizados correspondientes a tu gestión.'}
+                        {isAdministrador
+                            ? "Selecciona si deseas cerrar la caja de un empleado en particular o liquidar todas las cuentas en un cierre general."
+                            : "Al confirmar, tu turno se cerrará, tu balance quedará en Bs. 0.00 y se archivarán los trámites finalizados correspondientes a tu gestión."}
                     </p>
                 </div>
                 <button
-                    onclick={() => isCerrarCajaModalOpen = false}
+                    onclick={() => (isCerrarCajaModalOpen = false)}
                     class="p-2 hover:bg-surface-container rounded-full text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
                     title="Cerrar ventana"
                 >
-                    <span class="material-symbols-outlined text-[22px]">close</span>
+                    <span class="material-symbols-outlined text-[22px]">
+                        close
+                    </span>
                 </button>
             </div>
 
             <!-- Modal Body (Scrollable) -->
             <div class="p-6 overflow-y-auto space-y-6 flex-1">
-                
                 <!-- 1. Modalidad de Cierre (Solo Administradores) o Banner Personal (Empleados) -->
                 {#if isAdministrador}
-                    <div class="bg-surface-container-lowest border border-outline-variant p-5 rounded-2xl shadow-xs space-y-3">
+                    <div
+                        class="bg-surface-container-lowest border border-outline-variant p-5 rounded-2xl shadow-xs space-y-3"
+                    >
                         <div class="flex items-center justify-between">
-                            <span class="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                                <span class="material-symbols-outlined text-[18px]">tune</span>
+                            <span
+                                class="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5"
+                            >
+                                <span
+                                    class="material-symbols-outlined text-[18px]"
+                                >
+                                    tune
+                                </span>
                                 1. Modalidad del Cierre de Caja
                             </span>
-                            <span class="text-[11px] font-bold text-primary font-mono bg-primary/10 px-2 py-0.5 rounded">
-                                {tipoCierreSeleccionado === 'INDIVIDUAL' ? 'Por Empleado Individual' : 'General (Todas las Cajas)'}
+                            <span
+                                class="text-[11px] font-bold text-primary font-mono bg-primary/10 px-2 py-0.5 rounded"
+                            >
+                                {tipoCierreSeleccionado === "INDIVIDUAL"
+                                    ? "Por Empleado Individual"
+                                    : "General (Todas las Cajas)"}
                             </span>
                         </div>
 
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <button
                                 type="button"
-                                onclick={() => { tipoCierreSeleccionado = 'INDIVIDUAL'; if (!empleadoTargetCierre || empleadoTargetCierre === 'todos') { empleadoTargetCierre = empleados[0]?.authUid || empleados[0]?.id || 'todos'; } recalcularArqueo(); }}
-                                class="p-3.5 rounded-xl border text-left flex items-start gap-3 transition-all cursor-pointer {tipoCierreSeleccionado === 'INDIVIDUAL' ? 'bg-primary/10 border-primary ring-1 ring-primary shadow-xs' : 'bg-surface border-outline-variant hover:bg-surface-container/50'}"
+                                onclick={() => {
+                                    tipoCierreSeleccionado = "INDIVIDUAL";
+                                    if (
+                                        !empleadoTargetCierre ||
+                                        empleadoTargetCierre === "todos"
+                                    ) {
+                                        empleadoTargetCierre =
+                                            empleados[0]?.authUid ||
+                                            empleados[0]?.id ||
+                                            "todos";
+                                    }
+                                    recalcularArqueo();
+                                }}
+                                class="p-3.5 rounded-xl border text-left flex items-start gap-3 transition-all cursor-pointer {tipoCierreSeleccionado ===
+                                'INDIVIDUAL'
+                                    ? 'bg-primary/10 border-primary ring-1 ring-primary shadow-xs'
+                                    : 'bg-surface border-outline-variant hover:bg-surface-container/50'}"
                             >
-                                <span class="material-symbols-outlined text-[24px] text-primary shrink-0 mt-0.5">person</span>
+                                <span
+                                    class="material-symbols-outlined text-[24px] text-primary shrink-0 mt-0.5"
+                                >
+                                    person
+                                </span>
                                 <div>
-                                    <div class="text-xs font-bold text-on-surface">Caja por Empleado (Individual)</div>
-                                    <div class="text-[10px] text-on-surface-variant mt-0.5">Cerrar y liquidar la caja de un solo abogado/cajero sin tocar las demás</div>
+                                    <div
+                                        class="text-xs font-bold text-on-surface"
+                                    >
+                                        Caja por Empleado (Individual)
+                                    </div>
+                                    <div
+                                        class="text-[10px] text-on-surface-variant mt-0.5"
+                                    >
+                                        Cerrar y liquidar la caja de un solo
+                                        abogado/cajero sin tocar las demás
+                                    </div>
                                 </div>
                             </button>
 
                             <button
                                 type="button"
-                                onclick={() => { tipoCierreSeleccionado = 'GENERAL'; empleadoTargetCierre = 'todos'; recalcularArqueo(); }}
-                                class="p-3.5 rounded-xl border text-left flex items-start gap-3 transition-all cursor-pointer {tipoCierreSeleccionado === 'GENERAL' ? 'bg-primary/10 border-primary ring-1 ring-primary shadow-xs' : 'bg-surface border-outline-variant hover:bg-surface-container/50'}"
+                                onclick={() => {
+                                    tipoCierreSeleccionado = "GENERAL";
+                                    empleadoTargetCierre = "todos";
+                                    recalcularArqueo();
+                                }}
+                                class="p-3.5 rounded-xl border text-left flex items-start gap-3 transition-all cursor-pointer {tipoCierreSeleccionado ===
+                                'GENERAL'
+                                    ? 'bg-primary/10 border-primary ring-1 ring-primary shadow-xs'
+                                    : 'bg-surface border-outline-variant hover:bg-surface-container/50'}"
                             >
-                                <span class="material-symbols-outlined text-[24px] text-primary shrink-0 mt-0.5">groups</span>
+                                <span
+                                    class="material-symbols-outlined text-[24px] text-primary shrink-0 mt-0.5"
+                                >
+                                    groups
+                                </span>
                                 <div>
-                                    <div class="text-xs font-bold text-on-surface">Cierre General (Todos a la vez)</div>
-                                    <div class="text-[10px] text-on-surface-variant mt-0.5">Cerrar todas las cajas abiertas y liquidar todo el bufete a Bs. 0.00</div>
+                                    <div
+                                        class="text-xs font-bold text-on-surface"
+                                    >
+                                        Cierre General (Todos a la vez)
+                                    </div>
+                                    <div
+                                        class="text-[10px] text-on-surface-variant mt-0.5"
+                                    >
+                                        Cerrar todas las cajas abiertas y
+                                        liquidar todo el bufete a Bs. 0.00
+                                    </div>
                                 </div>
                             </button>
                         </div>
 
-                        {#if tipoCierreSeleccionado === 'INDIVIDUAL'}
-                            <div class="pt-3 border-t border-outline-variant/60">
-                                <label class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1.5 flex items-center justify-between">
+                        {#if tipoCierreSeleccionado === "INDIVIDUAL"}
+                            <div
+                                class="pt-3 border-t border-outline-variant/60"
+                            >
+                                <label
+                                    class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1.5 flex items-center justify-between"
+                                >
                                     <span>Empleado cuya caja se cerrará:</span>
-                                    <span class="text-primary text-[10px] font-bold">Solo afectará a este empleado</span>
+                                    <span
+                                        class="text-primary text-[10px] font-bold"
+                                    >
+                                        Solo afectará a este empleado
+                                    </span>
                                 </label>
                                 <select
                                     bind:value={empleadoTargetCierre}
@@ -2274,7 +2850,9 @@
                                 >
                                     {#each empleados as emp}
                                         <option value={emp.authUid || emp.id}>
-                                            {emp.nombre} {emp.apellidos || ''} — Rol: {emp.rol || 'Personal'}
+                                            {emp.nombre}
+                                            {emp.apellidos || ""} — Rol: {emp.rol ||
+                                                "Personal"}
                                         </option>
                                     {/each}
                                 </select>
@@ -2282,67 +2860,124 @@
                         {/if}
                     </div>
                 {:else}
-                    <div class="bg-primary/5 p-4 rounded-2xl border border-primary/20 flex items-center justify-between gap-3 shadow-xs">
+                    <div
+                        class="bg-primary/5 p-4 rounded-2xl border border-primary/20 flex items-center justify-between gap-3 shadow-xs"
+                    >
                         <div class="flex items-center gap-3">
-                            <div class="w-11 h-11 rounded-xl bg-primary text-on-primary flex items-center justify-center font-bold shadow-xs">
-                                <span class="material-symbols-outlined text-[24px]">person</span>
+                            <div
+                                class="w-11 h-11 rounded-xl bg-primary text-on-primary flex items-center justify-center font-bold shadow-xs"
+                            >
+                                <span
+                                    class="material-symbols-outlined text-[24px]"
+                                >
+                                    person
+                                </span>
                             </div>
                             <div>
-                                <div class="text-[10px] uppercase font-bold tracking-wider text-primary">Cierre de Tu Caja Personal</div>
-                                <div class="text-sm font-bold text-on-surface">
-                                    {$authStore.profile?.name || $authStore.profile?.nombre || currentEmpleado?.nombre || 'Mi Caja'}
+                                <div
+                                    class="text-[10px] uppercase font-bold tracking-wider text-primary"
+                                >
+                                    Cierre de Tu Caja Personal
                                 </div>
-                                <div class="text-[11px] text-on-surface-variant mt-0.5">
-                                    Se cerrará únicamente tu caja y tu saldo quedará en Bs. 0.00.
+                                <div class="text-sm font-bold text-on-surface">
+                                    {$authStore.profile?.name ||
+                                        $authStore.profile?.nombre ||
+                                        currentEmpleado?.nombre ||
+                                        "Mi Caja"}
+                                </div>
+                                <div
+                                    class="text-[11px] text-on-surface-variant mt-0.5"
+                                >
+                                    Se cerrará únicamente tu caja y tu saldo
+                                    quedará en Bs. 0.00.
                                 </div>
                             </div>
                         </div>
-                        <span class="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300">
+                        <span
+                            class="px-2.5 py-1 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-300"
+                        >
                             Tu Turno
                         </span>
                     </div>
                 {/if}
 
                 <!-- 2. Configuración de Día, Fecha y Hora del Corte -->
-                <div class="bg-surface-container-lowest border border-primary/20 rounded-2xl p-5 shadow-sm space-y-4">
+                <div
+                    class="bg-surface-container-lowest border border-primary/20 rounded-2xl p-5 shadow-sm space-y-4"
+                >
                     <div class="flex items-center justify-between">
-                        <span class="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                            <span class="material-symbols-outlined text-[18px]">event_available</span>
+                        <span
+                            class="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5"
+                        >
+                            <span class="material-symbols-outlined text-[18px]">
+                                event_available
+                            </span>
                             2. Fecha y Hora de Corte para el Cierre
                         </span>
-                        <button 
+                        <button
                             type="button"
                             onclick={recalcularArqueo}
                             class="text-xs font-bold text-primary hover:underline flex items-center gap-1"
                             title="Recalcular arqueo según la fecha/hora elegida"
                         >
-                            <span class="material-symbols-outlined text-[16px] {cargandoArqueo ? 'animate-spin' : ''}">refresh</span>
+                            <span
+                                class="material-symbols-outlined text-[16px] {cargandoArqueo
+                                    ? 'animate-spin'
+                                    : ''}"
+                            >
+                                refresh
+                            </span>
                             Recalcular con esta fecha
                         </button>
                     </div>
 
                     <!-- Indicador visual del día seleccionado -->
-                    <div class="p-3 bg-primary/5 rounded-xl border border-primary/15 flex items-center justify-between">
+                    <div
+                        class="p-3 bg-primary/5 rounded-xl border border-primary/15 flex items-center justify-between"
+                    >
                         <div class="flex items-center gap-3">
-                            <div class="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center font-bold">
-                                <span class="material-symbols-outlined text-[22px]">today</span>
+                            <div
+                                class="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center font-bold"
+                            >
+                                <span
+                                    class="material-symbols-outlined text-[22px]"
+                                >
+                                    today
+                                </span>
                             </div>
                             <div>
-                                <div class="text-[11px] text-on-surface-variant font-medium">Día seleccionado para el corte:</div>
-                                <div class="text-sm font-bold text-on-surface capitalize">
-                                    {getNombreDiaSemana(fechaCorteCierre) || "Hoy"}
+                                <div
+                                    class="text-[11px] text-on-surface-variant font-medium"
+                                >
+                                    Día seleccionado para el corte:
+                                </div>
+                                <div
+                                    class="text-sm font-bold text-on-surface capitalize"
+                                >
+                                    {getNombreDiaSemana(fechaCorteCierre) ||
+                                        "Hoy"}
                                 </div>
                             </div>
                         </div>
                         <div class="text-right">
-                            <span class="text-[11px] text-on-surface-variant block">Hora de corte:</span>
-                            <span class="font-mono font-bold text-sm text-primary">{horaCorteCierre}</span>
+                            <span
+                                class="text-[11px] text-on-surface-variant block"
+                            >
+                                Hora de corte:
+                            </span>
+                            <span
+                                class="font-mono font-bold text-sm text-primary"
+                            >
+                                {horaCorteCierre}
+                            </span>
                         </div>
                     </div>
 
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                            <label class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1.5">
+                            <label
+                                class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1.5"
+                            >
                                 Fecha de Corte
                             </label>
                             <input
@@ -2353,7 +2988,9 @@
                             />
                         </div>
                         <div>
-                            <label class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1.5">
+                            <label
+                                class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1.5"
+                            >
                                 Hora de Corte
                             </label>
                             <input
@@ -2368,106 +3005,253 @@
 
                 <!-- 3. Resumen Numérico del Arqueo Previo -->
                 <div>
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-on-surface-variant mb-3 flex items-center gap-1.5">
-                        <span class="material-symbols-outlined text-[18px]">query_stats</span>
+                    <h4
+                        class="text-xs font-bold uppercase tracking-wider text-on-surface-variant mb-3 flex items-center gap-1.5"
+                    >
+                        <span class="material-symbols-outlined text-[18px]">
+                            query_stats
+                        </span>
                         3. Arqueo Financiero del Periodo a Liquidar
                     </h4>
 
                     {#if cargandoArqueo}
-                        <div class="p-8 text-center bg-surface-container-lowest rounded-2xl border border-outline-variant">
-                            <span class="material-symbols-outlined animate-spin text-[32px] text-primary mb-2">progress_activity</span>
-                            <p class="text-sm text-on-surface-variant font-medium">Calculando arqueo exacto...</p>
+                        <div
+                            class="p-8 text-center bg-surface-container-lowest rounded-2xl border border-outline-variant"
+                        >
+                            <span
+                                class="material-symbols-outlined animate-spin text-[32px] text-primary mb-2"
+                            >
+                                progress_activity
+                            </span>
+                            <p
+                                class="text-sm text-on-surface-variant font-medium"
+                            >
+                                Calculando arqueo exacto...
+                            </p>
                         </div>
                     {:else if arqueoPrevio}
                         <div class="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                            <div class="bg-surface-container-lowest border border-outline-variant p-3.5 rounded-xl">
-                                <div class="text-[10px] uppercase font-bold text-on-surface-variant">Honorarios / Ventas</div>
-                                <div class="text-body-lg font-bold text-emerald-600 mt-1">
-                                    {formatCurrency(arqueoPrevio.ingresosVentas || 0)}
+                            <div
+                                class="bg-surface-container-lowest border border-outline-variant p-3.5 rounded-xl"
+                            >
+                                <div
+                                    class="text-[10px] uppercase font-bold text-on-surface-variant"
+                                >
+                                    Honorarios / Ventas
                                 </div>
-                                <div class="text-[10px] text-on-surface-variant/80 mt-0.5">Servicios comerciales</div>
+                                <div
+                                    class="text-body-lg font-bold text-emerald-600 mt-1"
+                                >
+                                    {formatCurrency(
+                                        arqueoPrevio.ingresosVentas || 0,
+                                    )}
+                                </div>
+                                <div
+                                    class="text-[10px] text-on-surface-variant/80 mt-0.5"
+                                >
+                                    Servicios comerciales
+                                </div>
                             </div>
 
-                            <div class="bg-surface-container-lowest border border-outline-variant p-3.5 rounded-xl">
-                                <div class="text-[10px] uppercase font-bold text-amber-700">Capital Admin</div>
-                                <div class="text-body-lg font-bold text-amber-600 mt-1">
-                                    {formatCurrency(arqueoPrevio.ingresosCapital || 0)}
+                            <div
+                                class="bg-surface-container-lowest border border-outline-variant p-3.5 rounded-xl"
+                            >
+                                <div
+                                    class="text-[10px] uppercase font-bold text-amber-700"
+                                >
+                                    Capital Admin
                                 </div>
-                                <div class="text-[10px] text-on-surface-variant/80 mt-0.5">Fondo operativo</div>
+                                <div
+                                    class="text-body-lg font-bold text-amber-600 mt-1"
+                                >
+                                    {formatCurrency(
+                                        arqueoPrevio.ingresosCapital || 0,
+                                    )}
+                                </div>
+                                <div
+                                    class="text-[10px] text-on-surface-variant/80 mt-0.5"
+                                >
+                                    Fondo operativo
+                                </div>
                             </div>
 
-                            <div class="bg-surface-container-lowest border border-outline-variant p-3.5 rounded-xl">
-                                <div class="text-[10px] uppercase font-bold text-on-surface-variant">Total Recaudado</div>
-                                <div class="text-body-lg font-bold text-on-surface mt-1">
-                                    {formatCurrency(arqueoPrevio.totalIngresos || 0)}
+                            <div
+                                class="bg-surface-container-lowest border border-outline-variant p-3.5 rounded-xl"
+                            >
+                                <div
+                                    class="text-[10px] uppercase font-bold text-on-surface-variant"
+                                >
+                                    Total Bóveda (Incl. Capital)
                                 </div>
-                                <div class="text-[10px] text-on-surface-variant/80 mt-0.5">{arqueoPrevio.totalOperaciones || 0} movimientos</div>
+                                <div
+                                    class="text-body-lg font-bold text-on-surface mt-1"
+                                >
+                                    {formatCurrency(
+                                        arqueoPrevio.totalIngresos || 0,
+                                    )}
+                                </div>
+                                <div
+                                    class="text-[10px] text-on-surface-variant/80 mt-0.5"
+                                >
+                                    {arqueoPrevio.totalOperaciones || 0} movimientos (Ventas + Capital)
+                                </div>
                             </div>
 
-                            <div class="bg-surface-container-lowest border border-outline-variant p-3.5 rounded-xl">
-                                <div class="text-[10px] uppercase font-bold text-error">Gastos / Egresos</div>
-                                <div class="text-body-lg font-bold text-error mt-1">
-                                    {formatCurrency(arqueoPrevio.totalEgresos || 0)}
+                            <div
+                                class="bg-surface-container-lowest border border-outline-variant p-3.5 rounded-xl"
+                            >
+                                <div
+                                    class="text-[10px] uppercase font-bold text-error"
+                                >
+                                    Gastos / Egresos
                                 </div>
-                                <div class="text-[10px] text-on-surface-variant/80 mt-0.5">Egresos liquidados</div>
+                                <div
+                                    class="text-body-lg font-bold text-error mt-1"
+                                >
+                                    {formatCurrency(
+                                        arqueoPrevio.totalEgresos || 0,
+                                    )}
+                                </div>
+                                <div
+                                    class="text-[10px] text-on-surface-variant/80 mt-0.5"
+                                >
+                                    Egresos liquidados
+                                </div>
                             </div>
 
-                            <div class="col-span-2 lg:col-span-1 bg-primary text-on-primary p-3.5 rounded-xl shadow-md">
-                                <div class="text-[10px] uppercase font-bold text-white/80">Saldo en Caja</div>
-                                <div class="text-body-lg font-bold text-white mt-1">
-                                    {formatCurrency(arqueoPrevio.saldoNeto || 0)}
+                            <div
+                                class="col-span-2 lg:col-span-1 bg-primary text-on-primary p-3.5 rounded-xl shadow-md"
+                            >
+                                <div
+                                    class="text-[10px] uppercase font-bold text-white/80"
+                                >
+                                    Saldo en Caja
                                 </div>
-                                <div class="text-[10px] text-white/80 mt-0.5">Saldo final a liquidar</div>
+                                <div
+                                    class="text-body-lg font-bold text-white mt-1"
+                                >
+                                    {formatCurrency(
+                                        arqueoPrevio.saldoNeto || 0,
+                                    )}
+                                </div>
+                                <div class="text-[10px] text-white/80 mt-0.5">
+                                    Saldo final a liquidar
+                                </div>
                             </div>
                         </div>
                     {/if}
                 </div>
 
                 <!-- 4. Cuentas de Personal y Abogados: Se restablecen a Bs. 0.00 -->
-                <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm space-y-3">
+                <div
+                    class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm space-y-3"
+                >
                     <div class="flex items-center justify-between">
-                        <span class="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
-                            <span class="material-symbols-outlined text-[18px]">group</span>
+                        <span
+                            class="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5"
+                        >
+                            <span class="material-symbols-outlined text-[18px]">
+                                group
+                            </span>
                             4. Cuentas del Personal Legal (Quedarán en Bs. 0.00)
                         </span>
-                        <span class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                            <span class="material-symbols-outlined text-[14px]">check_circle</span>
+                        <span
+                            class="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-300 px-2.5 py-0.5 rounded-full flex items-center gap-1"
+                        >
+                            <span class="material-symbols-outlined text-[14px]">
+                                check_circle
+                            </span>
                             Puesta a Cero Garantizada
                         </span>
                     </div>
 
-                    {#if tipoCierreSeleccionado === 'INDIVIDUAL'}
-                        <div class="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-[11px] flex items-center gap-2">
-                            <span class="material-symbols-outlined text-[16px] text-blue-600 shrink-0">info</span>
+                    {#if tipoCierreSeleccionado === "INDIVIDUAL"}
+                        <div
+                            class="p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-[11px] flex items-center gap-2"
+                        >
+                            <span
+                                class="material-symbols-outlined text-[16px] text-blue-600 shrink-0"
+                            >
+                                info
+                            </span>
                             <span>
-                                <strong>Liquidación selectiva:</strong> Solo se liquidará y pondrá a Bs. 0.00 la caja de este empleado. Las cajas de los demás miembros del equipo continuarán abiertas y activas.
+                                <strong>Liquidación selectiva:</strong> Solo se liquidará
+                                y pondrá a Bs. 0.00 la caja de este empleado. Las
+                                cajas de los demás miembros del equipo continuarán
+                                abiertas y activas.
                             </span>
                         </div>
                     {/if}
 
                     <div class="overflow-x-auto">
                         <table class="w-full text-left text-xs">
-                            <thead class="border-b border-outline-variant bg-surface-container-low text-on-surface-variant">
+                            <thead
+                                class="border-b border-outline-variant bg-surface-container-low text-on-surface-variant"
+                            >
                                 <tr>
-                                    <th class="p-2.5 font-bold">Personal / Abogado</th>
-                                    <th class="p-2.5 font-bold text-right">Ventas</th>
-                                    <th class="p-2.5 font-bold text-right">Capital</th>
-                                    <th class="p-2.5 font-bold text-right">Gastos</th>
-                                    <th class="p-2.5 font-bold text-right">Balance Previo</th>
-                                    <th class="p-2.5 font-bold text-center">Nuevo Balance</th>
+                                    <th class="p-2.5 font-bold">
+                                        Personal / Abogado
+                                    </th>
+                                    <th class="p-2.5 font-bold text-right">
+                                        Ventas
+                                    </th>
+                                    <th class="p-2.5 font-bold text-right">
+                                        Capital
+                                    </th>
+                                    <th class="p-2.5 font-bold text-right">
+                                        Gastos
+                                    </th>
+                                    <th class="p-2.5 font-bold text-right">
+                                        Balance Previo
+                                    </th>
+                                    <th class="p-2.5 font-bold text-center">
+                                        Nuevo Balance
+                                    </th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-outline-variant/60">
                                 {#if arqueoPrevio?.desglosePorEmpleado && arqueoPrevio.desglosePorEmpleado.length > 0}
                                     {#each arqueoPrevio.desglosePorEmpleado as emp}
-                                        <tr class="hover:bg-surface-container/50">
-                                            <td class="p-2.5 font-bold text-on-surface">{emp.nombre}</td>
-                                            <td class="p-2.5 text-right font-mono text-emerald-600">{formatCurrency(emp.ingresosVentas || 0)}</td>
-                                            <td class="p-2.5 text-right font-mono text-amber-600">{formatCurrency(emp.ingresosCapital || 0)}</td>
-                                            <td class="p-2.5 text-right font-mono text-error">{formatCurrency(emp.egresos || 0)}</td>
-                                            <td class="p-2.5 text-right font-mono font-bold">{formatCurrency(emp.balance || 0)}</td>
+                                        <tr
+                                            class="hover:bg-surface-container/50"
+                                        >
+                                            <td
+                                                class="p-2.5 font-bold text-on-surface"
+                                            >
+                                                {emp.nombre}
+                                            </td>
+                                            <td
+                                                class="p-2.5 text-right font-mono text-emerald-600"
+                                            >
+                                                {formatCurrency(
+                                                    emp.ingresosVentas || 0,
+                                                )}
+                                            </td>
+                                            <td
+                                                class="p-2.5 text-right font-mono text-amber-600"
+                                            >
+                                                {formatCurrency(
+                                                    emp.ingresosCapital || 0,
+                                                )}
+                                            </td>
+                                            <td
+                                                class="p-2.5 text-right font-mono text-error"
+                                            >
+                                                {formatCurrency(
+                                                    emp.egresos || 0,
+                                                )}
+                                            </td>
+                                            <td
+                                                class="p-2.5 text-right font-mono font-bold"
+                                            >
+                                                {formatCurrency(
+                                                    emp.balance || 0,
+                                                )}
+                                            </td>
                                             <td class="p-2.5 text-center">
-                                                <span class="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-emerald-100 text-emerald-800 border border-emerald-300">
+                                                <span
+                                                    class="px-2 py-0.5 rounded font-mono font-bold text-[11px] bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                                >
                                                     Bs. 0.00
                                                 </span>
                                             </td>
@@ -2475,8 +3259,12 @@
                                     {/each}
                                 {:else}
                                     <tr>
-                                        <td colspan="6" class="p-4 text-center text-on-surface-variant italic">
-                                            No hay operaciones abiertas para liquidar en este periodo.
+                                        <td
+                                            colspan="6"
+                                            class="p-4 text-center text-on-surface-variant italic"
+                                        >
+                                            No hay operaciones abiertas para
+                                            liquidar en este periodo.
                                         </td>
                                     </tr>
                                 {/if}
@@ -2486,10 +3274,16 @@
                 </div>
 
                 <!-- 5. Trámites Finalizados a Archivar en el Historial -->
-                <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm space-y-3">
+                <div
+                    class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm space-y-3"
+                >
                     <div class="flex items-center justify-between">
-                        <span class="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
-                            <span class="material-symbols-outlined text-[18px]">archive</span>
+                        <span
+                            class="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5"
+                        >
+                            <span class="material-symbols-outlined text-[18px]">
+                                archive
+                            </span>
                             5. Trámites y Casos Finalizados a Archivar ({casosPorArchivar.length})
                         </span>
                         <span class="text-[11px] text-on-surface-variant">
@@ -2498,24 +3292,51 @@
                     </div>
 
                     {#if casosPorArchivar.length === 0}
-                        <div class="p-3 bg-surface-container-low rounded-xl text-xs text-on-surface-variant text-center">
-                            No hay casos con estado "Finalizado" pendientes de archivar hasta la fecha seleccionada.
+                        <div
+                            class="p-3 bg-surface-container-low rounded-xl text-xs text-on-surface-variant text-center"
+                        >
+                            No hay casos con estado "Finalizado" pendientes de
+                            archivar hasta la fecha seleccionada.
                         </div>
                     {:else}
-                        <div class="p-3 bg-surface-container-low rounded-xl space-y-2">
+                        <div
+                            class="p-3 bg-surface-container-low rounded-xl space-y-2"
+                        >
                             <p class="text-xs text-on-surface-variant">
-                                Se eliminarán del tablero activo de casos y se transferirán al <strong>Historial de Trámites</strong> los siguientes {casosPorArchivar.length} casos:
+                                Se eliminarán del tablero activo de casos y se
+                                transferirán al <strong>
+                                    Historial de Trámites
+                                </strong>
+                                los siguientes {casosPorArchivar.length} casos:
                             </p>
                             <div class="max-h-36 overflow-y-auto space-y-1.5">
                                 {#each casosPorArchivar as caso}
-                                    <div class="flex items-center justify-between text-xs p-2 bg-white rounded-lg border border-outline-variant/60">
+                                    <div
+                                        class="flex items-center justify-between text-xs p-2 bg-white rounded-lg border border-outline-variant/60"
+                                    >
                                         <div>
-                                            <strong class="text-on-surface">{caso.numeroTramite || caso.id?.slice(0, 8)}</strong>
-                                            <span class="text-on-surface-variant ml-1.5">{caso.titulo}</span>
-                                            <span class="text-[10px] text-on-surface-variant/70 ml-1">({caso.clienteNombre || "Cliente"})</span>
+                                            <strong class="text-on-surface">
+                                                {caso.numeroTramite ||
+                                                    caso.id?.slice(0, 8)}
+                                            </strong>
+                                            <span
+                                                class="text-on-surface-variant ml-1.5"
+                                            >
+                                                {caso.titulo}
+                                            </span>
+                                            <span
+                                                class="text-[10px] text-on-surface-variant/70 ml-1"
+                                            >
+                                                ({caso.clienteNombre ||
+                                                    "Cliente"})
+                                            </span>
                                         </div>
-                                        <div class="font-mono text-primary font-bold">
-                                            {formatCurrency(caso.montoAcordado || 0)}
+                                        <div
+                                            class="font-mono text-primary font-bold"
+                                        >
+                                            {formatCurrency(
+                                                caso.montoAcordado || 0,
+                                            )}
                                         </div>
                                     </div>
                                 {/each}
@@ -2526,7 +3347,9 @@
 
                 <!-- 6. Observaciones del Cierre -->
                 <div>
-                    <label class="block text-xs font-bold text-on-surface-variant uppercase mb-1.5">
+                    <label
+                        class="block text-xs font-bold text-on-surface-variant uppercase mb-1.5"
+                    >
                         6. Observaciones del Cierre de Caja
                     </label>
                     <textarea
@@ -2538,20 +3361,30 @@
                 </div>
 
                 <!-- Alerta Legal y de Auditoría -->
-                <div class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
-                    <span class="material-symbols-outlined text-[20px] text-amber-600 shrink-0">warning</span>
+                <div
+                    class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-900 flex items-start gap-2.5"
+                >
+                    <span
+                        class="material-symbols-outlined text-[20px] text-amber-600 shrink-0"
+                    >
+                        warning
+                    </span>
                     <div class="text-[11px] leading-relaxed">
-                        <strong>Atención Auditoría:</strong> Al confirmar, las operaciones abiertas hasta el corte quedarán oficialmente liquidadas, el saldo quedará en <strong>Bs. 0.00</strong> y se generará el acta formal inmutable.
+                        <strong>Atención Auditoría:</strong> Al confirmar, las
+                        operaciones abiertas hasta el corte quedarán
+                        oficialmente liquidadas, el saldo quedará en
+                        <strong>Bs. 0.00</strong> y se generará el acta formal inmutable.
                     </div>
                 </div>
-
             </div>
 
             <!-- Modal Footer -->
-            <div class="p-5 border-t border-outline-variant bg-surface-container-low flex justify-end gap-3 shrink-0">
+            <div
+                class="p-5 border-t border-outline-variant bg-surface-container-low flex justify-end gap-3 shrink-0"
+            >
                 <button
                     type="button"
-                    onclick={() => isCerrarCajaModalOpen = false}
+                    onclick={() => (isCerrarCajaModalOpen = false)}
                     disabled={isCerrandoCaja}
                     class="px-5 py-2.5 rounded-xl font-bold text-xs text-on-surface-variant hover:bg-surface-container transition-colors cursor-pointer"
                 >
@@ -2564,17 +3397,24 @@
                     class="px-6 py-2.5 rounded-xl font-bold text-xs bg-primary text-on-primary hover:opacity-90 transition-all shadow-md flex items-center gap-2 cursor-pointer active:scale-95"
                 >
                     {#if isCerrandoCaja}
-                        <span class="material-symbols-outlined animate-spin text-[18px]">progress_activity</span>
+                        <span
+                            class="material-symbols-outlined animate-spin text-[18px]"
+                        >
+                            progress_activity
+                        </span>
                         Liquidando y Poniendo Cuentas a Cero...
                     {:else}
-                        <span class="material-symbols-outlined text-[18px]">verified</span>
+                        <span class="material-symbols-outlined text-[18px]">
+                            verified
+                        </span>
                         <span>
-                            {tipoCierreSeleccionado === 'INDIVIDUAL' ? 'Confirmar Cierre de Esta Caja (Bs. 0.00)' : 'Confirmar Cierre General (Todas a Bs. 0.00)'}
+                            {tipoCierreSeleccionado === "INDIVIDUAL"
+                                ? "Confirmar Cierre de Esta Caja (Bs. 0.00)"
+                                : "Confirmar Cierre General (Todas a Bs. 0.00)"}
                         </span>
                     {/if}
                 </button>
             </div>
-
         </div>
     </div>
 {/if}
@@ -2583,24 +3423,44 @@
 {#if isInformeCierreModalOpen && cierreSeleccionado}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 md:p-6 overflow-y-auto">
-        <div class="bg-surface rounded-3xl w-full max-w-4xl shadow-2xl border border-outline-variant overflow-hidden flex flex-col max-h-[92vh]">
-            
+    <div
+        class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-3 md:p-6 overflow-y-auto"
+    >
+        <div
+            class="bg-surface rounded-3xl w-full max-w-4xl shadow-2xl border border-outline-variant overflow-hidden flex flex-col max-h-[92vh]"
+        >
             <!-- Header Informe -->
-            <div class="px-6 py-5 border-b border-outline-variant bg-emerald-950 text-white flex justify-between items-start shrink-0">
+            <div
+                class="px-6 py-5 border-b border-outline-variant bg-emerald-950 text-white flex justify-between items-start shrink-0"
+            >
                 <div>
                     <div class="flex items-center gap-2 mb-1 flex-wrap">
-                        <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#c5a059] text-[#0c1a14] uppercase">
+                        <span
+                            class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#c5a059] text-[#0c1a14] uppercase"
+                        >
                             {cierreSeleccionado.folio || "CORTE-OFICIAL"}
                         </span>
-                        {#if cierreSeleccionado.tipoCierre === 'INDIVIDUAL'}
-                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-100 text-blue-900 border border-blue-300 flex items-center gap-1">
-                                <span class="material-symbols-outlined text-[13px]">person</span>
-                                Caja: {cierreSeleccionado.empleadoObjetivoNombre || "Empleado"}
+                        {#if cierreSeleccionado.tipoCierre === "INDIVIDUAL"}
+                            <span
+                                class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-100 text-blue-900 border border-blue-300 flex items-center gap-1"
+                            >
+                                <span
+                                    class="material-symbols-outlined text-[13px]"
+                                >
+                                    person
+                                </span>
+                                Caja: {cierreSeleccionado.empleadoObjetivoNombre ||
+                                    "Empleado"}
                             </span>
                         {:else}
-                            <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-purple-100 text-purple-900 border border-purple-300 flex items-center gap-1">
-                                <span class="material-symbols-outlined text-[13px]">groups</span>
+                            <span
+                                class="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase bg-purple-100 text-purple-900 border border-purple-300 flex items-center gap-1"
+                            >
+                                <span
+                                    class="material-symbols-outlined text-[13px]"
+                                >
+                                    groups
+                                </span>
                                 Cierre General (Todos)
                             </span>
                         {/if}
@@ -2608,137 +3468,232 @@
                             Estado: Liquidado y Cerrado
                         </span>
                     </div>
-                    <h3 class="font-bold text-headline-md text-white font-serif">
-                        {cierreSeleccionado.tipoCierre === 'INDIVIDUAL' ? `Acta de Cierre de Caja (${cierreSeleccionado.empleadoObjetivoNombre || 'Empleado'})` : 'Acta Oficial de Cierre de Caja General'}
+                    <h3
+                        class="font-bold text-headline-md text-white font-serif"
+                    >
+                        {cierreSeleccionado.tipoCierre === "INDIVIDUAL"
+                            ? `Acta de Cierre de Caja (${cierreSeleccionado.empleadoObjetivoNombre || "Empleado"})`
+                            : "Acta Oficial de Cierre de Caja General"}
                     </h3>
                     <p class="text-xs text-white/70 mt-0.5 font-sans">
-                        Corte al {getCierreFechaStr(cierreSeleccionado)} a las {getCierreHoraStr(cierreSeleccionado)} por {cierreSeleccionado.cerradoPorNombre || "Administrador General"}
+                        Corte al {getCierreFechaStr(cierreSeleccionado)} a las {getCierreHoraStr(
+                            cierreSeleccionado,
+                        )} por {cierreSeleccionado.cerradoPorNombre ||
+                            "Administrador General"}
                     </p>
                 </div>
                 <button
-                    onclick={() => isInformeCierreModalOpen = false}
+                    onclick={() => (isInformeCierreModalOpen = false)}
                     class="p-2 hover:bg-white/10 rounded-full text-white/80 hover:text-white transition-colors"
                 >
-                    <span class="material-symbols-outlined text-[22px]">close</span>
+                    <span class="material-symbols-outlined text-[22px]">
+                        close
+                    </span>
                 </button>
             </div>
 
             <!-- Body Informe -->
             <div class="p-6 overflow-y-auto space-y-6 flex-1 text-on-surface">
-                
                 <!-- 4 Tarjetas de Métricas -->
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div class="bg-surface-container-lowest border border-outline-variant p-4 rounded-xl text-center">
-                        <div class="text-[10px] uppercase font-bold text-on-surface-variant">Saldo Liquidado</div>
-                        <div class="text-headline-sm font-bold text-primary mt-1">
+                    <div
+                        class="bg-surface-container-lowest border border-outline-variant p-4 rounded-xl text-center"
+                    >
+                        <div
+                            class="text-[10px] uppercase font-bold text-on-surface-variant"
+                        >
+                            Saldo Liquidado
+                        </div>
+                        <div
+                            class="text-headline-sm font-bold text-primary mt-1"
+                        >
                             {formatCurrency(cierreSeleccionado.saldoNeto || 0)}
                         </div>
                     </div>
-                    <div class="bg-surface-container-lowest border border-outline-variant p-4 rounded-xl text-center">
-                        <div class="text-[10px] uppercase font-bold text-emerald-700">Ventas / Honorarios</div>
-                        <div class="text-headline-sm font-bold text-emerald-600 mt-1">
-                            {formatCurrency(cierreSeleccionado.ingresosVentas || 0)}
+                    <div
+                        class="bg-surface-container-lowest border border-outline-variant p-4 rounded-xl text-center"
+                    >
+                        <div
+                            class="text-[10px] uppercase font-bold text-emerald-700"
+                        >
+                            Ventas / Honorarios
+                        </div>
+                        <div
+                            class="text-headline-sm font-bold text-emerald-600 mt-1"
+                        >
+                            {formatCurrency(
+                                cierreSeleccionado.ingresosVentas || 0,
+                            )}
                         </div>
                     </div>
-                    <div class="bg-surface-container-lowest border border-outline-variant p-4 rounded-xl text-center">
-                        <div class="text-[10px] uppercase font-bold text-amber-700">Capital de Admin</div>
-                        <div class="text-headline-sm font-bold text-amber-600 mt-1">
-                            {formatCurrency(cierreSeleccionado.ingresosCapital || 0)}
+                    <div
+                        class="bg-surface-container-lowest border border-outline-variant p-4 rounded-xl text-center"
+                    >
+                        <div
+                            class="text-[10px] uppercase font-bold text-amber-700"
+                        >
+                            Capital de Admin
+                        </div>
+                        <div
+                            class="text-headline-sm font-bold text-amber-600 mt-1"
+                        >
+                            {formatCurrency(
+                                cierreSeleccionado.ingresosCapital || 0,
+                            )}
                         </div>
                     </div>
-                    <div class="bg-surface-container-lowest border border-outline-variant p-4 rounded-xl text-center">
-                        <div class="text-[10px] uppercase font-bold text-error">Gastos Liquidados</div>
+                    <div
+                        class="bg-surface-container-lowest border border-outline-variant p-4 rounded-xl text-center"
+                    >
+                        <div class="text-[10px] uppercase font-bold text-error">
+                            Gastos Liquidados
+                        </div>
                         <div class="text-headline-sm font-bold text-error mt-1">
-                            {formatCurrency(cierreSeleccionado.totalEgresos || 0)}
+                            {formatCurrency(
+                                cierreSeleccionado.totalEgresos || 0,
+                            )}
                         </div>
                     </div>
                 </div>
 
                 <!-- Observaciones -->
-                <div class="bg-surface-container-low p-4 rounded-xl border border-outline-variant">
-                    <div class="text-[11px] font-bold uppercase text-on-surface-variant mb-1">Observaciones Registradas:</div>
+                <div
+                    class="bg-surface-container-low p-4 rounded-xl border border-outline-variant"
+                >
+                    <div
+                        class="text-[11px] font-bold uppercase text-on-surface-variant mb-1"
+                    >
+                        Observaciones Registradas:
+                    </div>
                     <p class="text-xs text-on-surface italic">
-                        "{cierreSeleccionado.observaciones || "Cierre de caja sin observaciones adicionales."}"
+                        "{cierreSeleccionado.observaciones ||
+                            "Cierre de caja sin observaciones adicionales."}"
                     </p>
                     <div class="mt-2 text-[10px] text-on-surface-variant">
-                        Trámites finalizados archivados en este corte: <strong>{cierreSeleccionado.casosArchivadosCount || 0} trámites</strong>
+                        Trámites finalizados archivados en este corte: <strong>
+                            {cierreSeleccionado.casosArchivadosCount || 0} trámites
+                        </strong>
                     </div>
                 </div>
 
                 <!-- Tabla de Personal con Saldo Cero -->
                 <div>
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-on-surface-variant mb-2">
+                    <h4
+                        class="text-xs font-bold uppercase tracking-wider text-on-surface-variant mb-2"
+                    >
                         Auditoría de Cuentas por Empleado (Estado Post-Cierre)
                     </h4>
-                    <div class="border border-outline-variant rounded-xl overflow-hidden">
+                    <div
+                        class="border border-outline-variant rounded-xl overflow-hidden"
+                    >
                         <table class="w-full text-left text-xs">
-                            <thead class="bg-surface-container-low text-on-surface-variant border-b border-outline-variant">
+                            <thead
+                                class="bg-surface-container-low text-on-surface-variant border-b border-outline-variant"
+                            >
                                 <tr>
                                     <th class="p-2.5 font-bold">Personal</th>
-                                    <th class="p-2.5 font-bold text-right">Recaudado</th>
-                                    <th class="p-2.5 font-bold text-right">Gastos</th>
-                                    <th class="p-2.5 font-bold text-center">Balance Post-Cierre</th>
+                                    <th class="p-2.5 font-bold text-right">
+                                        Recaudado
+                                    </th>
+                                    <th class="p-2.5 font-bold text-right">
+                                        Gastos
+                                    </th>
+                                    <th class="p-2.5 font-bold text-center">
+                                        Balance Post-Cierre
+                                    </th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-outline-variant/60">
                                 {#if cierreSeleccionado.desglosePorEmpleado && cierreSeleccionado.desglosePorEmpleado.length > 0}
                                     {#each cierreSeleccionado.desglosePorEmpleado as emp}
                                         <tr>
-                                            <td class="p-2.5 font-bold text-on-surface">{emp.nombre}</td>
-                                            <td class="p-2.5 text-right font-mono text-emerald-600">{formatCurrency(emp.ingresos || 0)}</td>
-                                            <td class="p-2.5 text-right font-mono text-error">{formatCurrency(emp.egresos || 0)}</td>
-                                            <td class="p-2.5 text-center font-mono font-bold text-emerald-700">
+                                            <td
+                                                class="p-2.5 font-bold text-on-surface"
+                                            >
+                                                {emp.nombre}
+                                            </td>
+                                            <td
+                                                class="p-2.5 text-right font-mono text-emerald-600"
+                                            >
+                                                {formatCurrency(
+                                                    emp.ingresos || 0,
+                                                )}
+                                            </td>
+                                            <td
+                                                class="p-2.5 text-right font-mono text-error"
+                                            >
+                                                {formatCurrency(
+                                                    emp.egresos || 0,
+                                                )}
+                                            </td>
+                                            <td
+                                                class="p-2.5 text-center font-mono font-bold text-emerald-700"
+                                            >
                                                 Bs. 0.00 ✓
                                             </td>
                                         </tr>
                                     {/each}
                                 {:else}
                                     <tr>
-                                        <td colspan="4" class="p-3 text-center text-on-surface-variant">Sin desglose por empleado</td>
+                                        <td
+                                            colspan="4"
+                                            class="p-3 text-center text-on-surface-variant"
+                                        >
+                                            Sin desglose por empleado
+                                        </td>
                                     </tr>
                                 {/if}
                             </tbody>
                         </table>
                     </div>
                 </div>
-
             </div>
 
             <!-- Footer Informe -->
-            <div class="p-5 border-t border-outline-variant bg-surface-container-low flex justify-between items-center shrink-0">
+            <div
+                class="p-5 border-t border-outline-variant bg-surface-container-low flex justify-between items-center shrink-0"
+            >
                 <button
                     type="button"
                     onclick={() => window.print()}
                     class="px-4 py-2 rounded-xl border border-outline-variant text-xs font-bold text-on-surface hover:bg-surface-container transition-colors flex items-center gap-1.5"
                 >
-                    <span class="material-symbols-outlined text-[16px]">print</span>
+                    <span class="material-symbols-outlined text-[16px]">
+                        print
+                    </span>
                     Imprimir Acta
                 </button>
                 <div class="flex gap-2">
                     <button
                         type="button"
-                        onclick={() => isInformeCierreModalOpen = false}
+                        onclick={() => (isInformeCierreModalOpen = false)}
                         class="px-4 py-2 rounded-xl text-xs font-bold text-on-surface-variant hover:bg-surface-container transition-colors"
                     >
                         Cerrar
                     </button>
                     <button
                         type="button"
-                        onclick={() => handleDescargarPdfCierre(cierreSeleccionado)}
+                        onclick={() =>
+                            handleDescargarPdfCierre(cierreSeleccionado)}
                         disabled={isDescargandoPdfCierre}
                         class="px-5 py-2 rounded-xl text-xs font-bold bg-primary text-on-primary hover:opacity-90 transition-all flex items-center gap-1.5 shadow-md"
                     >
                         {#if isDescargandoPdfCierre}
-                            <span class="material-symbols-outlined animate-spin text-[16px]">progress_activity</span>
+                            <span
+                                class="material-symbols-outlined animate-spin text-[16px]"
+                            >
+                                progress_activity
+                            </span>
                             Generando PDF...
                         {:else}
-                            <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                            <span class="material-symbols-outlined text-[16px]">
+                                picture_as_pdf
+                            </span>
                             Descargar Acta Oficial en PDF
                         {/if}
                     </button>
                 </div>
             </div>
-
         </div>
     </div>
 {/if}

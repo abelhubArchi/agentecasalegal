@@ -1,15 +1,15 @@
 import { db, storage } from './client.js';
-import { 
-    collection, 
-    onSnapshot, 
-    addDoc, 
-    updateDoc, 
-    doc, 
-    deleteDoc, 
-    query, 
-    orderBy, 
-    where, 
-    getDocs, 
+import {
+    collection,
+    onSnapshot,
+    addDoc,
+    updateDoc,
+    doc,
+    deleteDoc,
+    query,
+    orderBy,
+    where,
+    getDocs,
     limit as fsLimit,
     serverTimestamp,
     writeBatch
@@ -23,6 +23,16 @@ import { getTenantCollection, getTenantDoc } from './tenant.js';
 const getTransaccionesCol = () => getTenantCollection('transacciones');
 const getContratosCol = () => getTenantCollection('contratos_recurrentes');
 const getCierresCol = () => getTenantCollection('cierres_caja');
+
+/**
+ * Determina si una transacción corresponde a un aporte o movimiento de Capital.
+ */
+export function isCapitalTx(data) {
+    if (!data) return false;
+    if (data.esCapital === true) return true;
+    const cat = (data.categoria || '').trim().toLowerCase();
+    return cat === 'capital' || cat.startsWith('capital');
+}
 
 /**
  * Verifica si una transacción pertenece al empleado según sus UIDs o nombre registrado.
@@ -49,7 +59,7 @@ export function subscribeToTransacciones(limiteOrCallback, callbackOpt) {
         limite = limiteOrCallback;
         callback = callbackOpt;
     }
-    
+
     const q = query(getTransaccionesCol(), orderBy('fechaHora', 'desc'), fsLimit(limite));
     return onSnapshot(q, (snapshot) => {
         const transacciones = [];
@@ -115,28 +125,27 @@ export async function getTotales(filtroUid = null, soloAbiertas = true, fechaCor
             }
 
             const monto = Number(data.monto) || 0;
-            if (data.tipo === 'Ingreso') {
+            if (data.tipo === 'Ingreso' || (isCapitalTx(data) && data.tipo !== 'Egreso')) {
                 ingresos += monto;
-                if (data.categoria === 'Capital' || data.esCapital === true) {
+                if (isCapitalTx(data)) {
                     ingresosCapital += monto;
                 } else {
                     ingresosVentas += monto;
                 }
                 totalOperaciones++;
-            }
-            if (data.tipo === 'Egreso') {
+            } else if (data.tipo === 'Egreso') {
                 egresos += monto;
                 totalOperaciones++;
             }
         });
 
-        return { 
-            ingresos, 
+        return {
+            ingresos,
             ingresosVentas,
             ingresosCapital,
-            egresos, 
+            egresos,
             balance: ingresos - egresos,
-            totalOperaciones 
+            totalOperaciones
         };
     } catch (e) {
         console.warn("Error calculando totales:", e);
@@ -146,7 +155,7 @@ export async function getTotales(filtroUid = null, soloAbiertas = true, fechaCor
 
 export async function getTransaccionesPorRango(inicio, fin, filtroUid = null, altUids = []) {
     const allowed = filtroUid && filtroUid !== 'todos' ? [filtroUid, ...(Array.isArray(altUids) ? altUids : [])].filter(Boolean) : null;
-    
+
     try {
         const snapshot = await getDocs(getTransaccionesCol());
         const resultados = [];
@@ -160,7 +169,7 @@ export async function getTransaccionesPorRango(inicio, fin, filtroUid = null, al
                 resultados.push({ id: docSnap.id, ...data, fechaParsed: f });
             }
         });
-        return resultados.sort((a,b) => (a.fechaHora?.toMillis ? a.fechaHora.toMillis() : (a.fechaParsed || 0)) - (b.fechaHora?.toMillis ? b.fechaHora.toMillis() : (b.fechaParsed || 0)));
+        return resultados.sort((a, b) => (a.fechaHora?.toMillis ? a.fechaHora.toMillis() : (a.fechaParsed || 0)) - (b.fechaHora?.toMillis ? b.fechaHora.toMillis() : (b.fechaParsed || 0)));
     } catch (e) {
         console.warn("Error en getTransaccionesPorRango:", e);
         return [];
@@ -175,7 +184,7 @@ export async function getHistorialAcumuladoEmpleado(empleadoUid, altUids = [], n
     try {
         const snapshot = await getDocs(getTransaccionesCol());
         const allowed = [empleadoUid, ...(Array.isArray(altUids) ? altUids : []), nombreEmpleado].filter(Boolean);
-        
+
         const transacciones = [];
         let totalIngresos = 0;
         let ingresosCapital = 0;
@@ -189,9 +198,9 @@ export async function getHistorialAcumuladoEmpleado(empleadoUid, altUids = [], n
             }
 
             const monto = Number(data.monto) || 0;
-            const esCap = data.categoria === 'Capital' || data.esCapital === true;
+            const esCap = isCapitalTx(data);
 
-            if (data.tipo === 'Ingreso') {
+            if (data.tipo === 'Ingreso' || (esCap && data.tipo !== 'Egreso')) {
                 totalIngresos += monto;
                 if (esCap) {
                     ingresosCapital += monto;
@@ -275,9 +284,10 @@ export async function getTransaccionesAbiertas(empleados = [], fechaCorte = null
         const emp = empleados.find(e => e.authUid === uid || e.id === uid);
         const nombreEmp = emp ? (emp.nombre + (emp.apellidos ? ` ${emp.apellidos}` : '')) : (data.creadoPorNombre || 'Personal / General');
         const cat = data.categoria || 'Sin Categoría';
-        const esCap = cat === 'Capital' || data.esCapital === true;
+        const esCap = isCapitalTx(data);
+        const esIngresoReal = tipo === 'Ingreso' || (esCap && tipo !== 'Egreso');
 
-        if (tipo === 'Ingreso') {
+        if (esIngresoReal) {
             totalIngresos += monto;
             if (esCap) {
                 ingresosCapital += monto;
@@ -302,7 +312,7 @@ export async function getTransaccionesAbiertas(empleados = [], fechaCorte = null
                 operaciones: 0
             };
         }
-        if (tipo === 'Ingreso') {
+        if (esIngresoReal) {
             desglosePorEmpleadoMap[uid].ingresos += monto;
             if (esCap) desglosePorEmpleadoMap[uid].ingresosCapital += monto;
             else desglosePorEmpleadoMap[uid].ingresosVentas += monto;
@@ -317,9 +327,9 @@ export async function getTransaccionesAbiertas(empleados = [], fechaCorte = null
         if (!desglosePorCategoriaMap[cat]) {
             desglosePorCategoriaMap[cat] = { total: 0, ingresos: 0, egresos: 0, count: 0 };
         }
-        if (tipo === 'Ingreso') desglosePorCategoriaMap[cat].ingresos += monto;
+        if (esIngresoReal) desglosePorCategoriaMap[cat].ingresos += monto;
         if (tipo === 'Egreso') desglosePorCategoriaMap[cat].egresos += monto;
-        desglosePorCategoriaMap[cat].total += (tipo === 'Ingreso' ? monto : -monto);
+        desglosePorCategoriaMap[cat].total += (esIngresoReal ? monto : -monto);
         desglosePorCategoriaMap[cat].count++;
     });
 
@@ -343,11 +353,11 @@ export async function getTransaccionesAbiertas(empleados = [], fechaCorte = null
  * - Liquida las transacciones abiertas hasta esa fecha/hora, dejando las cuentas de todos en Bs. 0.00.
  * - Guarda el acta inmutable en `cierres_caja`.
  */
-export async function ejecutarCierreDeCaja({ 
-    adminUid, 
-    adminNombre, 
-    adminEmail, 
-    observaciones = '', 
+export async function ejecutarCierreDeCaja({
+    adminUid,
+    adminNombre,
+    adminEmail,
+    observaciones = '',
     empleados = [],
     fechaCorte = new Date(),
     filtroEmpleadoUid = 'todos',
@@ -365,7 +375,7 @@ export async function ejecutarCierreDeCaja({
 
     // 1. Obtener datos exactos de transacciones abiertas hasta la fecha/hora de corte
     const balanceActual = await getTransaccionesAbiertas(empleados, dateCorte, isIndividual ? filtroEmpleadoUid : null);
-    
+
     // Generar Folio formal de Cierre
     const snapCierres = await getDocs(getCierresCol());
     const numeroCierre = snapCierres.size + 1;
@@ -380,8 +390,8 @@ export async function ejecutarCierreDeCaja({
         ? [targetEmp?.authUid, targetEmp?.id, filtroEmpleadoUid].filter(Boolean)
         : null;
     const casosArchivados = await archivarCasosFinalizadosPorFecha(
-        dateCorte, 
-        folio, 
+        dateCorte,
+        folio,
         targetCasoUids
     );
 
@@ -458,17 +468,17 @@ export async function addTransaccion(transaccionData) {
     const res = await addDoc(getTransaccionesCol(), {
         ...transaccionData,
         cerrado: false, // Inicia abierta para el turno actual
-        esCapital: transaccionData.categoria === 'Capital',
+        esCapital: isCapitalTx(transaccionData),
         createdAt: new Date()
     });
-    
+
     await registrarActividad(
         'Finanzas',
         transaccionData.tipo === 'Ingreso' ? 'Nuevo Ingreso' : 'Nuevo Gasto',
         `Se registró un ${transaccionData.tipo} (${transaccionData.categoria}) por Bs. ${transaccionData.monto}: ${transaccionData.concepto}`,
         transaccionData.creadoPorNombre || transaccionData.creadoPor || 'Sistema'
     );
-    
+
     return res;
 }
 
@@ -476,7 +486,7 @@ export async function updateTransaccion(id, transaccionData) {
     const docRef = getTenantDoc('transacciones', id);
     return await updateDoc(docRef, {
         ...transaccionData,
-        esCapital: transaccionData.categoria === 'Capital'
+        esCapital: isCapitalTx(transaccionData)
     });
 }
 
@@ -489,7 +499,7 @@ export async function uploadRecibo(file) {
     if (!file) return null;
     const fileName = `recibos/${Date.now()}_${file.name}`;
     const storageRef = ref(storage, fileName);
-    
+
     await uploadBytes(storageRef, file);
     return await getDownloadURL(storageRef);
 }

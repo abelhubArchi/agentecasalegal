@@ -4,6 +4,10 @@
     import {
         empresaStore,
         PRESETS_FIRMAS,
+        MODULOS_SISTEMA,
+        DEFAULT_MODULOS_ACTIVOS,
+        MODULOS_ESENCIALES,
+        isModuloHabilitadoParaEmpresa,
         generarSlugFirma,
     } from "$lib/stores/empresa.js";
     import { optimizeAndUploadLogo } from "$lib/utils/imageOptimizer.js";
@@ -12,6 +16,7 @@
     import { db, storage } from "$lib/firebase/client.js";
     import {
         doc,
+        setDoc,
         updateDoc,
         collection,
         query,
@@ -24,12 +29,19 @@
         getActiveTenantId,
         getTenantCollection,
         getTenantDoc,
+        tenantPath,
     } from "$lib/firebase/tenant.js";
+
+    let empresaSlug = $derived($page.params.empresaSlug || null);
 
     let isAdministrador = $derived(
         $authStore.profile?.nivelAcceso === "admin" ||
             $authStore.profile?.role === "admin" ||
-            $authStore.profile?.rol === "Administrador",
+            $authStore.profile?.rol === "Administrador" ||
+            ($authStore.profile &&
+                !$authStore.profile.rol &&
+                !$authStore.profile.nivelAcceso &&
+                !$authStore.profile.role),
     );
     let isGeneratingPdf = $state(false);
 
@@ -44,10 +56,14 @@
         ) {
             if (
                 tabParam === "duplicar" &&
-                (getActiveTenantId() || !isAdministrador)
+                (empresaSlug || getActiveTenantId() || !isAdministrador)
             ) {
                 activeSettingsTab = "perfil";
-            } else if (tabParam === "presentacion" && !isAdministrador) {
+            } else if (
+                tabParam === "presentacion" &&
+                (!isAdministrador ||
+                    !isModuloHabilitadoParaEmpresa($empresaStore, "presentacion"))
+            ) {
                 activeSettingsTab = "perfil";
             } else {
                 activeSettingsTab = tabParam;
@@ -142,8 +158,62 @@
         ciudad: "Santa Cruz, Bolivia",
         nit: "",
         registroNotarial: "",
-        piePagina: "Sistema integral de gestión jurídica y financiera. Confidencial.",
+        piePagina:
+            "Sistema integral de gestión jurídica y financiera. Confidencial.",
+        modulosActivos: [...DEFAULT_MODULOS_ACTIVOS],
     });
+
+    function toggleModuloFirma(modId) {
+        const list = Array.isArray(firmaConfig.modulosActivos)
+            ? firmaConfig.modulosActivos
+            : [];
+        if (list.includes(modId)) {
+            firmaConfig.modulosActivos = list.filter((id) => id !== modId);
+        } else {
+            firmaConfig.modulosActivos = [...list, modId];
+        }
+    }
+
+    // Modal para editar módulos de una firma ya creada
+    let firmaModulosModal = $state(null);
+    let modulosEditandoFirma = $state([]);
+    let isSavingModulosFirma = $state(false);
+
+    function abrirModalModulosFirma(firma) {
+        firmaModulosModal = firma;
+        modulosEditandoFirma = Array.isArray(firma.modulosActivos)
+            ? [...firma.modulosActivos]
+            : [...DEFAULT_MODULOS_ACTIVOS];
+    }
+
+    function toggleModuloExistente(modId) {
+        if (modulosEditandoFirma.includes(modId)) {
+            modulosEditandoFirma = modulosEditandoFirma.filter((id) => id !== modId);
+        } else {
+            modulosEditandoFirma = [...modulosEditandoFirma, modId];
+        }
+    }
+
+    async function guardarModulosExistente() {
+        if (!firmaModulosModal) return;
+        isSavingModulosFirma = true;
+        try {
+            const res = await empresaStore.actualizarModulosFirma(
+                firmaModulosModal.slug || firmaModulosModal.id,
+                modulosEditandoFirma,
+            );
+            if (res.success) {
+                await cargarFirmasDuplicadas();
+                firmaModulosModal = null;
+                savedFirmaMsg = "Módulos actualizados correctamente para el cliente.";
+                setTimeout(() => (savedFirmaMsg = ""), 4000);
+            } else {
+                alert("Error actualizando módulos: " + (res.error || "Intente nuevamente"));
+            }
+        } finally {
+            isSavingModulosFirma = false;
+        }
+    }
 
     let isUploadingLogo = $state(false);
     let isSavingFirma = $state(false);
@@ -244,19 +314,23 @@
                         guide: formData.guide,
                     });
                 }
-                
+
                 // Asegurar siempre respaldo de perfil en la colección users para Casa Legal Master
-                await setDoc(doc(db, "users", uid), {
-                    name: formData.name,
-                    nombre: formData.name,
-                    email: formData.email,
-                    phone: formData.phone,
-                    telefono: formData.phone,
-                    title: formData.title,
-                    cargo: formData.title,
-                    photoURL: formData.photoURL,
-                    guide: formData.guide,
-                }, { merge: true });
+                await setDoc(
+                    doc(db, "users", uid),
+                    {
+                        name: formData.name,
+                        nombre: formData.name,
+                        email: formData.email,
+                        phone: formData.phone,
+                        telefono: formData.phone,
+                        title: formData.title,
+                        cargo: formData.title,
+                        photoURL: formData.photoURL,
+                        guide: formData.guide,
+                    },
+                    { merge: true },
+                );
             }
 
             // Si es administrador general, sincronizar con la empresa para que las alertas lleguen a este correo
@@ -342,11 +416,15 @@
 
     async function handleSaveFirmaConfig() {
         if (!firmaConfig.nombre?.trim()) {
-            alert("Por favor ingresa el nombre comercial de la firma que deseas crear.");
+            alert(
+                "Por favor ingresa el nombre comercial de la firma que deseas crear.",
+            );
             return;
         }
         if (!adminData.nombre?.trim()) {
-            alert("Por favor ingresa el nombre del Administrador General / Titular de la nueva firma.");
+            alert(
+                "Por favor ingresa el nombre del Administrador General / Titular de la nueva firma.",
+            );
             return;
         }
         isSavingFirma = true;
@@ -464,15 +542,15 @@
             </p>
         </div>
 
-        {#if isAdministrador}
+        {#if isAdministrador && isModuloHabilitadoParaEmpresa($empresaStore, "presentacion")}
             <div class="flex items-center gap-2">
                 <a
-                    href="/presentacion"
+                    href={tenantPath("/presentacion", empresaSlug)}
                     class="px-4 py-2 rounded-xl font-bold bg-[#0c1a14] text-[#ffe08e] hover:bg-[#11231a] border border-[#c5a059] flex items-center gap-2 shadow-md transition-all text-label-md"
                 >
-                    <span class="material-symbols-outlined text-[18px]"
-                        >co_present</span
-                    >
+                    <span class="material-symbols-outlined text-[18px]">
+                        co_present
+                    </span>
                     <span>Modo Jefe</span>
                 </a>
             </div>
@@ -491,9 +569,9 @@
                 ? 'bg-white text-primary shadow-sm'
                 : 'text-on-surface-variant hover:text-on-surface'}"
         >
-            <span class="material-symbols-outlined text-[18px]"
-                >account_circle</span
-            >
+            <span class="material-symbols-outlined text-[18px]">
+                account_circle
+            </span>
             Mi Perfil
         </button>
 
@@ -506,14 +584,14 @@
                     ? 'bg-[#006a39] text-[#ffe08e] shadow-md'
                     : 'text-on-surface-variant hover:text-on-surface'}"
             >
-                <span class="material-symbols-outlined text-[18px]"
-                    >content_copy</span
-                >
+                <span class="material-symbols-outlined text-[18px]">
+                    content_copy
+                </span>
                 Duplicar App (Marca Blanca)
             </button>
         {/if}
 
-        {#if isAdministrador}
+        {#if isAdministrador && isModuloHabilitadoParaEmpresa($empresaStore, "presentacion")}
             <button
                 type="button"
                 onclick={() => (activeSettingsTab = "presentacion")}
@@ -522,9 +600,9 @@
                     ? 'bg-white text-primary shadow-sm'
                     : 'text-on-surface-variant hover:text-on-surface'}"
             >
-                <span class="material-symbols-outlined text-[18px]"
-                    >slideshow</span
-                >
+                <span class="material-symbols-outlined text-[18px]">
+                    slideshow
+                </span>
                 Presentación (Modo Jefe)
             </button>
         {/if}
@@ -568,8 +646,9 @@
                                 >
                                     <span
                                         class="material-symbols-outlined animate-spin text-white"
-                                        >progress_activity</span
                                     >
+                                        progress_activity
+                                    </span>
                                 </div>
                             {/if}
                         </div>
@@ -577,8 +656,9 @@
                             <label
                                 for="fotoPerfilInput"
                                 class="block text-label-sm text-on-surface-variant font-bold mb-xs uppercase"
-                                >Actualizar Foto (Subir desde dispositivo)</label
                             >
+                                Actualizar Foto (Subir desde dispositivo)
+                            </label>
                             <input
                                 id="fotoPerfilInput"
                                 type="file"
@@ -599,13 +679,15 @@
                             <label
                                 class="block text-label-sm text-on-surface font-bold uppercase flex items-center justify-between"
                             >
+                                <span>
+                                    Logotipo Oficial de la Firma (Web y App
+                                    Móvil)
+                                </span>
                                 <span
-                                    >Logotipo Oficial de la Firma (Web y App
-                                    Móvil)</span
+                                    class="text-[10px] text-primary font-bold"
                                 >
-                                <span class="text-[10px] text-primary font-bold"
-                                    >Icono Oficial PWA</span
-                                >
+                                    Icono Oficial PWA
+                                </span>
                             </label>
                             <div class="flex items-center gap-4">
                                 <div
@@ -620,8 +702,9 @@
                                     {:else}
                                         <span
                                             class="material-symbols-outlined text-outline text-[28px]"
-                                            >business</span
                                         >
+                                            business
+                                        </span>
                                     {/if}
                                 </div>
                                 <div class="flex-1 space-y-1.5">
@@ -640,8 +723,9 @@
                                     >
                                         <span
                                             class="material-symbols-outlined text-[18px]"
-                                            >upload</span
                                         >
+                                            upload
+                                        </span>
                                         {isUploadingLogoPerfil
                                             ? "Optimizando Logo..."
                                             : "Subir Logo de la Firma"}
@@ -661,8 +745,9 @@
                             <label
                                 for="nombreCompletoInput"
                                 class="block text-label-sm text-on-surface-variant font-bold uppercase"
-                                >Nombre Completo</label
                             >
+                                Nombre Completo
+                            </label>
                             <input
                                 id="nombreCompletoInput"
                                 type="text"
@@ -676,8 +761,9 @@
                             <label
                                 for="cargoTituloInput"
                                 class="block text-label-sm text-on-surface-variant font-bold uppercase"
-                                >Cargo / Título</label
                             >
+                                Cargo / Título
+                            </label>
                             <input
                                 id="cargoTituloInput"
                                 type="text"
@@ -691,13 +777,15 @@
                                 for="emailNotifInput"
                                 class="block text-label-sm text-on-surface-variant font-bold uppercase flex items-center justify-between"
                             >
+                                <span>
+                                    Correo Electrónico (Gmail de Notificaciones)
+                                    *
+                                </span>
                                 <span
-                                    >Correo Electrónico (Gmail de
-                                    Notificaciones) *</span
+                                    class="text-[10px] text-primary font-bold"
                                 >
-                                <span class="text-[10px] text-primary font-bold"
-                                    >Push & Gmail</span
-                                >
+                                    Push & Gmail
+                                </span>
                             </label>
                             <input
                                 id="emailNotifInput"
@@ -717,8 +805,9 @@
                             <label
                                 for="telefonoInput"
                                 class="block text-label-sm text-on-surface-variant font-bold uppercase"
-                                >Teléfono</label
                             >
+                                Teléfono
+                            </label>
                             <input
                                 id="telefonoInput"
                                 type="tel"
@@ -733,8 +822,9 @@
                     <div class="pt-lg border-t border-outline-variant">
                         <label
                             class="block text-label-sm text-on-surface-variant font-bold mb-md uppercase"
-                            >Guía Legal IA Asignado</label
                         >
+                            Guía Legal IA Asignado
+                        </label>
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-md">
                             <button
                                 type="button"
@@ -760,8 +850,9 @@
                                 {#if formData.guide === "Zeus"}
                                     <span
                                         class="material-symbols-outlined text-[#f59e0b]"
-                                        >check_circle</span
                                     >
+                                        check_circle
+                                    </span>
                                 {/if}
                             </button>
                             <button
@@ -788,8 +879,9 @@
                                 {#if formData.guide === "Freya"}
                                     <span
                                         class="material-symbols-outlined text-[#a855f7]"
-                                        >check_circle</span
                                     >
+                                        check_circle
+                                    </span>
                                 {/if}
                             </button>
                         </div>
@@ -799,8 +891,9 @@
                         <div class="pt-lg border-t border-outline-variant">
                             <label
                                 class="block text-label-sm text-on-surface-variant font-bold mb-md uppercase"
-                                >Opciones de Administrador General</label
                             >
+                                Opciones de Administrador General
+                            </label>
                             <div
                                 class="bg-primary/5 border border-primary/20 rounded-xl p-md flex flex-col sm:flex-row justify-between items-center gap-4"
                             >
@@ -826,13 +919,15 @@
                                     {#if isGeneratingPdf}
                                         <span
                                             class="material-symbols-outlined animate-spin text-[18px]"
-                                            >progress_activity</span
-                                        > Generando...
+                                        >
+                                            progress_activity
+                                        </span> Generando...
                                     {:else}
                                         <span
                                             class="material-symbols-outlined text-[18px]"
-                                            >picture_as_pdf</span
-                                        > Descargar Informe
+                                        >
+                                            picture_as_pdf
+                                        </span> Descargar Informe
                                     {/if}
                                 </button>
                             </div>
@@ -842,7 +937,7 @@
                     <div class="pt-xl flex justify-end gap-md">
                         <button
                             type="button"
-                            onclick={() => goto("/dashboard")}
+                            onclick={() => goto(tenantPath("/dashboard", empresaSlug))}
                             class="px-lg py-sm rounded-lg font-bold text-on-surface-variant hover:bg-surface-container transition-all"
                         >
                             Cancelar
@@ -855,13 +950,15 @@
                             {#if isSaving}
                                 <span
                                     class="material-symbols-outlined animate-spin text-[18px]"
-                                    >progress_activity</span
                                 >
+                                    progress_activity
+                                </span>
                             {:else}
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >save</span
                                 >
+                                    save
+                                </span>
                             {/if}
                             Guardar Cambios
                         </button>
@@ -882,8 +979,9 @@
                             >
                                 <span
                                     class="material-symbols-outlined text-primary"
-                                    >verified</span
                                 >
+                                    verified
+                                </span>
                                 Sistema Maestro: CASA LEGAL
                             </h3>
                             <p
@@ -900,8 +998,9 @@
                                 >
                                     <span
                                         class="material-symbols-outlined text-[16px]"
-                                        >check_circle</span
                                     >
+                                        check_circle
+                                    </span>
                                     {restoreMasterMsg}
                                 </p>
                             {/if}
@@ -915,13 +1014,15 @@
                             {#if isRestoringMaster}
                                 <span
                                     class="material-symbols-outlined animate-spin text-[18px]"
-                                    >progress_activity</span
                                 >
+                                    progress_activity
+                                </span>
                             {:else}
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >restart_alt</span
                                 >
+                                    restart_alt
+                                </span>
                             {/if}
                             Restablecer Casa Legal
                         </button>
@@ -941,8 +1042,9 @@
                 >
                     <span
                         class="material-symbols-outlined text-emerald-600 text-[24px]"
-                        >verified</span
                     >
+                        verified
+                    </span>
                     <span class="font-bold">{savedFirmaMsg}</span>
                 </div>
             {/if}
@@ -1005,17 +1107,18 @@
                             <div
                                 class="mt-4 pt-2 border-t border-outline-variant/40 flex justify-between items-center text-[11px] font-bold"
                             >
-                                <span class="text-primary font-mono"
-                                    >{preset.moneda}</span
-                                >
+                                <span class="text-primary font-mono">
+                                    {preset.moneda}
+                                </span>
                                 {#if firmaConfig.nombre === preset.nombre}
                                     <span
                                         class="text-emerald-700 flex items-center gap-1"
                                     >
                                         <span
                                             class="material-symbols-outlined text-[14px]"
-                                            >check</span
-                                        > Activo
+                                        >
+                                            check
+                                        </span> Activo
                                     </span>
                                 {:else}
                                     <span class="text-outline">Aplicar</span>
@@ -1048,8 +1151,9 @@
                     >
                         <label
                             class="block text-label-sm font-bold text-on-surface uppercase"
-                            >Logotipo de la Firma</label
                         >
+                            Logotipo de la Firma
+                        </label>
                         <div class="flex items-center gap-4">
                             <div
                                 class="w-20 h-20 bg-white rounded-xl border border-outline-variant flex items-center justify-center p-2 shadow-xs shrink-0 overflow-hidden"
@@ -1063,8 +1167,9 @@
                                 {:else}
                                     <span
                                         class="material-symbols-outlined text-outline text-[32px]"
-                                        >business</span
                                     >
+                                        business
+                                    </span>
                                 {/if}
                             </div>
                             <div class="flex-1 space-y-2">
@@ -1083,8 +1188,9 @@
                                 >
                                     <span
                                         class="material-symbols-outlined text-[18px]"
-                                        >upload</span
                                     >
+                                        upload
+                                    </span>
                                     {isUploadingLogo
                                         ? "Subiendo Logo..."
                                         : "Subir Nuevo Logo"}
@@ -1102,14 +1208,16 @@
                         <div class="pt-3 border-t border-outline-variant/60">
                             <label
                                 class="block text-label-sm font-bold text-on-surface uppercase mb-2"
-                                >Paleta de Colores Corporativos</label
                             >
+                                Paleta de Colores Corporativos
+                            </label>
                             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
                                 <div>
                                     <span
                                         class="text-[10px] uppercase font-bold text-outline block mb-1"
-                                        >Primario</span
                                     >
+                                        Primario
+                                    </span>
                                     <div class="flex items-center gap-2">
                                         <input
                                             type="color"
@@ -1130,8 +1238,9 @@
                                 <div>
                                     <span
                                         class="text-[10px] uppercase font-bold text-outline block mb-1"
-                                        >Secundario (Oro)</span
                                     >
+                                        Secundario (Oro)
+                                    </span>
                                     <div class="flex items-center gap-2">
                                         <input
                                             type="color"
@@ -1152,8 +1261,9 @@
                                 <div>
                                     <span
                                         class="text-[10px] uppercase font-bold text-outline block mb-1"
-                                        >Fondo App</span
                                     >
+                                        Fondo App
+                                    </span>
                                     <div class="flex items-center gap-2">
                                         <input
                                             type="color"
@@ -1170,8 +1280,9 @@
                                 <div>
                                     <span
                                         class="text-[10px] uppercase font-bold text-outline block mb-1"
-                                        >Sidebar</span
                                     >
+                                        Sidebar
+                                    </span>
                                     <div class="flex items-center gap-2">
                                         <input
                                             type="color"
@@ -1199,8 +1310,9 @@
                             <label
                                 for="slugFirmaInput"
                                 class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                >Enlace URL Exclusivo del Sistema (Multi-Tenant)</label
                             >
+                                Enlace URL Exclusivo del Sistema (Multi-Tenant)
+                            </label>
                             <div
                                 class="flex items-center gap-1 font-mono text-sm"
                             >
@@ -1234,8 +1346,9 @@
                                 <label
                                     for="nombreFirmaInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Nombre de la Firma / Bufete</label
                                 >
+                                    Nombre de la Firma / Bufete
+                                </label>
                                 <input
                                     id="nombreFirmaInput"
                                     type="text"
@@ -1263,8 +1376,9 @@
                                 <label
                                     for="monedaInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Símbolo de Moneda</label
                                 >
+                                    Símbolo de Moneda
+                                </label>
                                 <input
                                     id="monedaInput"
                                     type="text"
@@ -1280,8 +1394,9 @@
                                 <label
                                     for="subtituloFirmaInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Subtítulo / Especialidad</label
                                 >
+                                    Subtítulo / Especialidad
+                                </label>
                                 <input
                                     id="subtituloFirmaInput"
                                     type="text"
@@ -1293,8 +1408,9 @@
                                 <label
                                     for="esloganInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Eslogan de la Marca</label
                                 >
+                                    Eslogan de la Marca
+                                </label>
                                 <input
                                     id="esloganInput"
                                     type="text"
@@ -1309,8 +1425,9 @@
                                 <label
                                     for="telefonoCorpInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Teléfono Corporativo</label
                                 >
+                                    Teléfono Corporativo
+                                </label>
                                 <input
                                     id="telefonoCorpInput"
                                     type="text"
@@ -1322,8 +1439,9 @@
                                 <label
                                     for="emailCorpInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Email Institucional</label
                                 >
+                                    Email Institucional
+                                </label>
                                 <input
                                     id="emailCorpInput"
                                     type="email"
@@ -1338,8 +1456,9 @@
                                 <label
                                     for="direccionCorpInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Dirección Física</label
                                 >
+                                    Dirección Física
+                                </label>
                                 <input
                                     id="direccionCorpInput"
                                     type="text"
@@ -1351,8 +1470,9 @@
                                 <label
                                     for="ciudadCorpInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Ciudad / País</label
                                 >
+                                    Ciudad / País
+                                </label>
                                 <input
                                     id="ciudadCorpInput"
                                     type="text"
@@ -1367,8 +1487,9 @@
                                 <label
                                     for="nitCorpInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >NIT / RUC / Identificación Fiscal</label
                                 >
+                                    NIT / RUC / Identificación Fiscal
+                                </label>
                                 <input
                                     id="nitCorpInput"
                                     type="text"
@@ -1380,8 +1501,9 @@
                                 <label
                                     for="registroCorpInput"
                                     class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                    >Registro Oficial Notarial / Judicial</label
                                 >
+                                    Registro Oficial Notarial / Judicial
+                                </label>
                                 <input
                                     id="registroCorpInput"
                                     type="text"
@@ -1395,14 +1517,123 @@
                             <label
                                 for="piePaginaCorpInput"
                                 class="block text-label-sm font-bold text-on-surface-variant uppercase mb-xs"
-                                >Leyenda de Pie de Página en Reportes y Facturas</label
                             >
+                                Leyenda de Pie de Página en Reportes y Facturas
+                            </label>
                             <input
                                 id="piePaginaCorpInput"
                                 type="text"
                                 bind:value={firmaConfig.piePagina}
                                 class="w-full bg-surface-container-low border border-outline-variant rounded-xl p-2.5 text-body-md focus:border-primary outline-none"
                             />
+                        </div>
+                    </div>
+
+                    <!-- 2B. Selector de Módulos Incluidos para el Cliente -->
+                    <div
+                        class="p-5 bg-surface-container-low rounded-xl border border-outline-variant space-y-3"
+                    >
+                        <div
+                            class="flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                        >
+                            <div>
+                                <span
+                                    class="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5"
+                                >
+                                    <span
+                                        class="material-symbols-outlined text-[18px]"
+                                    >
+                                        view_module
+                                    </span>
+                                    Módulos Incluidos para el Cliente ({firmaConfig.modulosActivos.length}/{MODULOS_SISTEMA.length})
+                                </span>
+                                <p
+                                    class="text-[11px] text-on-surface-variant mt-0.5"
+                                >
+                                    Agrega o retira módulos según el paquete contratado. Dashboard, Configuración y Soporte siempre están activos.
+                                </p>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button
+                                    type="button"
+                                    onclick={() =>
+                                        (firmaConfig.modulosActivos = [
+                                            ...DEFAULT_MODULOS_ACTIVOS,
+                                        ])}
+                                    class="px-2.5 py-1 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                    Todos
+                                </button>
+                                <button
+                                    type="button"
+                                    onclick={() =>
+                                        (firmaConfig.modulosActivos = [
+                                            ...MODULOS_ESENCIALES,
+                                        ])}
+                                    class="px-2.5 py-1 rounded-lg bg-white border border-outline-variant hover:bg-surface-container text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                    Plan Esencial
+                                </button>
+                                <button
+                                    type="button"
+                                    onclick={() =>
+                                        (firmaConfig.modulosActivos = [])}
+                                    class="px-2.5 py-1 rounded-lg bg-white border border-outline-variant hover:bg-surface-container text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                    Solo Base
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {#each MODULOS_SISTEMA as mod}
+                                {@const seleccionado =
+                                    firmaConfig.modulosActivos.includes(mod.id)}
+                                <button
+                                    type="button"
+                                    onclick={() => toggleModuloFirma(mod.id)}
+                                    class="p-2.5 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 cursor-pointer {seleccionado
+                                        ? 'border-primary bg-white shadow-2xs'
+                                        : 'border-outline-variant/60 bg-white/50 opacity-65 hover:opacity-100'}"
+                                >
+                                    <div
+                                        class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {seleccionado
+                                            ? 'bg-primary text-on-primary'
+                                            : 'bg-surface-container-high text-on-surface-variant'}"
+                                    >
+                                        <span
+                                            class="material-symbols-outlined text-[18px]"
+                                        >
+                                            {mod.icon}
+                                        </span>
+                                    </div>
+                                    <div class="min-w-0 flex-1">
+                                        <div
+                                            class="flex items-center justify-between gap-1"
+                                        >
+                                            <span
+                                                class="font-bold text-xs text-on-surface truncate"
+                                            >
+                                                {mod.label}
+                                            </span>
+                                            <span
+                                                class="material-symbols-outlined text-[16px] shrink-0 {seleccionado
+                                                    ? 'text-primary'
+                                                    : 'text-outline'}"
+                                            >
+                                                {seleccionado
+                                                    ? "check_circle"
+                                                    : "radio_button_unchecked"}
+                                            </span>
+                                        </div>
+                                        <p
+                                            class="text-[10px] text-on-surface-variant line-clamp-1 mt-0.5"
+                                        >
+                                            {mod.descripcion}
+                                        </p>
+                                    </div>
+                                </button>
+                            {/each}
                         </div>
                     </div>
 
@@ -1416,8 +1647,9 @@
                             >
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >admin_panel_settings</span
                                 >
+                                    admin_panel_settings
+                                </span>
                                 3. Cuenta del Administrador General (Dueño de la
                                 Firma)
                             </span>
@@ -1429,9 +1661,9 @@
                         </div>
                         <p class="text-xs text-on-surface-variant">
                             Credenciales con las que el comprador gestionará el
-                            sistema, agregará a sus propios abogados en <strong
-                                >Equipo Legal</strong
-                            > e instalará la Web App con su logo.
+                            sistema, agregará a sus propios abogados en <strong>
+                                Equipo Legal
+                            </strong> e instalará la Web App con su logo.
                         </p>
 
                         <div
@@ -1440,8 +1672,9 @@
                             <div>
                                 <label
                                     class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1"
-                                    >Nombre Completo</label
                                 >
+                                    Nombre Completo
+                                </label>
                                 <input
                                     type="text"
                                     bind:value={adminData.nombre}
@@ -1452,8 +1685,9 @@
                             <div>
                                 <label
                                     class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1"
-                                    >Cargo / Especialidad</label
                                 >
+                                    Cargo / Especialidad
+                                </label>
                                 <input
                                     type="text"
                                     bind:value={adminData.cargo}
@@ -1464,8 +1698,9 @@
                             <div>
                                 <label
                                     class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1"
-                                    >Usuario / Email de Acceso</label
                                 >
+                                    Usuario / Email de Acceso
+                                </label>
                                 <input
                                     type="email"
                                     bind:value={adminData.email}
@@ -1476,8 +1711,9 @@
                             <div>
                                 <label
                                     class="block text-[11px] font-bold text-on-surface-variant uppercase mb-1"
-                                    >Teléfono / WhatsApp</label
                                 >
+                                    Teléfono / WhatsApp
+                                </label>
                                 <input
                                     type="text"
                                     bind:value={adminData.telefono}
@@ -1491,8 +1727,9 @@
                                 >
                                     <label
                                         class="block text-[11px] font-bold text-on-surface-variant uppercase"
-                                        >Contraseña Maestra Generada</label
                                     >
+                                        Contraseña Maestra Generada
+                                    </label>
                                     <button
                                         type="button"
                                         onclick={generarPasswordSegura}
@@ -1500,8 +1737,9 @@
                                     >
                                         <span
                                             class="material-symbols-outlined text-[13px]"
-                                            >autorenew</span
                                         >
+                                            autorenew
+                                        </span>
                                         Regenerar Contraseña Segura
                                     </button>
                                 </div>
@@ -1528,10 +1766,11 @@
                                         >
                                             <span
                                                 class="material-symbols-outlined text-[18px]"
-                                                >{showPassword
-                                                    ? "visibility_off"
-                                                    : "visibility"}</span
                                             >
+                                                {showPassword
+                                                    ? "visibility_off"
+                                                    : "visibility"}
+                                            </span>
                                         </button>
                                     </div>
                                     <button
@@ -1548,8 +1787,9 @@
                                     >
                                         <span
                                             class="material-symbols-outlined text-[15px]"
-                                            >content_copy</span
                                         >
+                                            content_copy
+                                        </span>
                                         Copiar
                                     </button>
                                 </div>
@@ -1570,14 +1810,16 @@
                             {#if isSavingFirma}
                                 <span
                                     class="material-symbols-outlined animate-spin text-[18px]"
-                                    >progress_activity</span
                                 >
+                                    progress_activity
+                                </span>
                                 Aplicando Configuración...
                             {:else}
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >content_copy</span
                                 >
+                                    content_copy
+                                </span>
                                 Crear Portal Duplicado para Cliente
                             {/if}
                         </button>
@@ -1599,9 +1841,9 @@
                                 ></span>
                                 Vista Previa en Vivo
                             </span>
-                            <span class="text-[11px] font-mono text-outline"
-                                >Resolución HD</span
-                            >
+                            <span class="text-[11px] font-mono text-outline">
+                                Resolución HD
+                            </span>
                         </div>
 
                         <!-- Mockup Miniatura de la App -->
@@ -1626,8 +1868,9 @@
                                         {:else}
                                             <span
                                                 class="material-symbols-outlined text-[12px] text-gray-500"
-                                                >balance</span
                                             >
+                                                balance
+                                            </span>
                                         {/if}
                                     </div>
                                     <span
@@ -1655,8 +1898,9 @@
                                 >
                                     <span
                                         class="text-[9px] uppercase font-bold text-gray-400 block"
-                                        >Recaudación</span
                                     >
+                                        Recaudación
+                                    </span>
                                     <span
                                         class="text-sm font-bold"
                                         style="color: {firmaConfig.colorPrimario}"
@@ -1671,8 +1915,9 @@
                                 >
                                     <span
                                         class="text-[9px] uppercase font-bold text-white/70 block"
-                                        >Utilidad Neta</span
                                     >
+                                        Utilidad Neta
+                                    </span>
                                     <span
                                         class="text-sm font-bold"
                                         style="color: {firmaConfig.colorSecundario}"
@@ -1689,13 +1934,14 @@
                                 <div
                                     class="flex justify-between items-center mb-1"
                                 >
-                                    <strong class="font-serif"
-                                        >{firmaConfig.nombre}</strong
-                                    >
+                                    <strong class="font-serif">
+                                        {firmaConfig.nombre}
+                                    </strong>
                                     <span
                                         class="font-mono text-[9px] text-gray-500"
-                                        >REC-0492</span
                                     >
+                                        REC-0492
+                                    </span>
                                 </div>
                                 <div class="text-gray-500">
                                     {firmaConfig.subtitulo}
@@ -1721,8 +1967,9 @@
                             >
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >link</span
                                 >
+                                    link
+                                </span>
                                 Enlace Directo del Administrador General
                             </span>
                             <span
@@ -1756,11 +2003,9 @@
                                 >
                                     {linkCopiado ? "done" : "content_copy"}
                                 </span>
-                                <span
-                                    >{linkCopiado
-                                        ? "¡Copiado!"
-                                        : "Copiar"}</span
-                                >
+                                <span>
+                                    {linkCopiado ? "¡Copiado!" : "Copiar"}
+                                </span>
                             </button>
                             <a
                                 href={directAdminLink}
@@ -1770,8 +2015,9 @@
                             >
                                 <span
                                     class="material-symbols-outlined text-[15px]"
-                                    >open_in_new</span
                                 >
+                                    open_in_new
+                                </span>
                                 Abrir
                             </a>
                         </div>
@@ -1791,10 +2037,9 @@
                             >
                                 <span
                                     class="material-symbols-outlined text-[14px]"
-                                    >{credsCopiadas
-                                        ? "done"
-                                        : "content_copy"}</span
                                 >
+                                    {credsCopiadas ? "done" : "content_copy"}
+                                </span>
                                 {credsCopiadas ? "Copiado" : "Copiar Creds"}
                             </button>
                         </div>
@@ -1807,8 +2052,9 @@
                         <div class="flex items-center gap-2">
                             <span
                                 class="material-symbols-outlined text-[#ffe08e]"
-                                >storefront</span
                             >
+                                storefront
+                            </span>
                             <div>
                                 <h4 class="font-bold text-body-md text-white">
                                     Vender a Otras Firmas
@@ -1828,8 +2074,9 @@
                             >
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >file_download</span
                                 >
+                                    file_download
+                                </span>
                                 Exportar Paquete de Duplicación (.JSON)
                             </button>
 
@@ -1847,8 +2094,9 @@
                             >
                                 <span
                                     class="material-symbols-outlined text-[18px]"
-                                    >file_upload</span
                                 >
+                                    file_upload
+                                </span>
                                 Importar Configuración (.JSON)
                             </button>
                         </div>
@@ -1867,9 +2115,11 @@
                         <h3
                             class="font-bold text-headline-md text-on-surface flex items-center gap-2"
                         >
-                            <span class="material-symbols-outlined text-primary"
-                                >domain</span
+                            <span
+                                class="material-symbols-outlined text-primary"
                             >
+                                domain
+                            </span>
                             Portales de Clientes Duplicados Activos
                         </h3>
                         <p class="text-label-sm text-on-surface-variant">
@@ -1882,9 +2132,9 @@
                         onclick={cargarFirmasDuplicadas}
                         class="px-3 py-1.5 rounded-lg border border-outline-variant hover:bg-surface-container text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
-                        <span class="material-symbols-outlined text-[16px]"
-                            >refresh</span
-                        >
+                        <span class="material-symbols-outlined text-[16px]">
+                            refresh
+                        </span>
                         Actualizar Lista
                     </button>
                 </div>
@@ -1895,8 +2145,9 @@
                     >
                         <span
                             class="material-symbols-outlined text-outline text-[40px] mb-2"
-                            >content_copy</span
                         >
+                            content_copy
+                        </span>
                         <p class="text-sm font-bold text-on-surface">
                             No hay firmas duplicadas creadas todavía
                         </p>
@@ -1927,8 +2178,9 @@
                                         {:else}
                                             <span
                                                 class="material-symbols-outlined text-outline text-[24px]"
-                                                >business</span
                                             >
+                                                business
+                                            </span>
                                         {/if}
                                     </div>
                                     <div class="min-w-0 flex-1">
@@ -1951,8 +2203,9 @@
                                         >
                                             <span
                                                 class="material-symbols-outlined text-[13px]"
-                                                >link</span
                                             >
+                                                link
+                                            </span>
                                             /{firma.slug}
                                         </a>
                                     </div>
@@ -1977,12 +2230,28 @@
                                     <div
                                         class="flex justify-between items-center"
                                     >
-                                        <span class="text-outline">Moneda:</span
-                                        >
+                                        <span class="text-outline">
+                                            Moneda:
+                                        </span>
                                         <span
                                             class="font-mono font-bold text-primary"
-                                            >{firma.moneda || "Bs."}</span
                                         >
+                                            {firma.moneda || "Bs."}
+                                        </span>
+                                    </div>
+                                    <div
+                                        class="flex justify-between items-center pt-1 border-t border-outline-variant/40"
+                                    >
+                                        <span class="text-outline">
+                                            Módulos:
+                                        </span>
+                                        <span
+                                            class="font-bold text-emerald-700"
+                                        >
+                                            {Array.isArray(firma.modulosActivos)
+                                                ? `${firma.modulosActivos.length}/${MODULOS_SISTEMA.length} activos`
+                                                : `Todos (${MODULOS_SISTEMA.length})`}
+                                        </span>
                                     </div>
                                 </div>
 
@@ -1998,8 +2267,9 @@
                                         >
                                             <span
                                                 class="material-symbols-outlined text-[14px]"
-                                                >open_in_new</span
                                             >
+                                                open_in_new
+                                            </span>
                                             Abrir
                                         </a>
                                         <button
@@ -2022,9 +2292,24 @@
                                         >
                                             <span
                                                 class="material-symbols-outlined text-[14px]"
-                                                >content_copy</span
                                             >
+                                                content_copy
+                                            </span>
                                             Copiar
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onclick={() =>
+                                                abrirModalModulosFirma(firma)}
+                                            class="px-2.5 py-1.5 rounded-lg border border-primary/40 bg-primary/5 text-primary text-xs font-bold hover:bg-primary/10 transition-colors flex items-center gap-1 cursor-pointer"
+                                            title="Agregar o quitar módulos para esta firma"
+                                        >
+                                            <span
+                                                class="material-symbols-outlined text-[14px]"
+                                            >
+                                                view_module
+                                            </span>
+                                            Módulos
                                         </button>
                                     </div>
                                     <button
@@ -2036,8 +2321,9 @@
                                     >
                                         <span
                                             class="material-symbols-outlined text-[16px]"
-                                            >delete</span
                                         >
+                                            delete
+                                        </span>
                                     </button>
                                 </div>
                             </div>
@@ -2050,7 +2336,7 @@
         <!-- ======================================================== -->
         <!-- TAB 3: PRESENTACIÓN (MODO JEFE) INFO -->
         <!-- ======================================================== -->
-    {:else if activeSettingsTab === "presentacion" && isAdministrador}
+    {:else if activeSettingsTab === "presentacion" && isAdministrador && isModuloHabilitadoParaEmpresa($empresaStore, "presentacion")}
         <div
             class="bg-[#0c1a14] border-2 border-[#c5a059] rounded-2xl p-8 text-[#f4f1ea] shadow-2xl space-y-6"
         >
@@ -2060,8 +2346,9 @@
                 <div>
                     <span
                         class="text-xs uppercase font-mono tracking-widest text-[#c5a059] block mb-1"
-                        >PROYECCIÓN DE NEGOCIO</span
                     >
+                        PROYECCIÓN DE NEGOCIO
+                    </span>
                     <h3 class="font-serif text-3xl font-normal text-white">
                         Modo Jefe: Presentación Ejecutiva
                     </h3>
@@ -2071,12 +2358,12 @@
                     </p>
                 </div>
                 <a
-                    href="/presentacion"
+                    href={tenantPath("/presentacion", empresaSlug)}
                     class="px-6 py-3 rounded-xl font-bold bg-gradient-to-r from-[#c5a059] to-[#ffe08e] text-[#0c1a14] shadow-lg hover:brightness-110 flex items-center gap-2 text-label-md transition-all shrink-0"
                 >
-                    <span class="material-symbols-outlined text-[20px]"
-                        >fullscreen</span
-                    >
+                    <span class="material-symbols-outlined text-[20px]">
+                        fullscreen
+                    </span>
                     Iniciar Modo Jefe
                 </a>
             </div>
@@ -2086,12 +2373,12 @@
                 <div
                     class="bg-[#11231a] p-4 rounded-xl border border-[#c5a059]/20"
                 >
-                    <span class="font-mono text-[#c5a059] block mb-1"
-                        >LÁMINA 01</span
-                    >
-                    <strong class="text-white block mb-1"
-                        >Resultados del Mes</strong
-                    >
+                    <span class="font-mono text-[#c5a059] block mb-1">
+                        LÁMINA 01
+                    </span>
+                    <strong class="text-white block mb-1">
+                        Resultados del Mes
+                    </strong>
                     <p class="text-[#eae6dc]/60">
                         4 tarjetas con ventas, utilidad, tickets y margen con
                         contadores animados.
@@ -2100,12 +2387,12 @@
                 <div
                     class="bg-[#11231a] p-4 rounded-xl border border-[#c5a059]/20"
                 >
-                    <span class="font-mono text-[#c5a059] block mb-1"
-                        >LÁMINA 02</span
-                    >
-                    <strong class="text-white block mb-1"
-                        >Tendencia y Futuro</strong
-                    >
+                    <span class="font-mono text-[#c5a059] block mb-1">
+                        LÁMINA 02
+                    </span>
+                    <strong class="text-white block mb-1">
+                        Tendencia y Futuro
+                    </strong>
                     <p class="text-[#eae6dc]/60">
                         Gráfica diaria de 60 días + regresión a 21 días con
                         banda de confianza 95%.
@@ -2114,12 +2401,12 @@
                 <div
                     class="bg-[#11231a] p-4 rounded-xl border border-[#c5a059]/20"
                 >
-                    <span class="font-mono text-[#c5a059] block mb-1"
-                        >LÁMINA 03</span
-                    >
-                    <strong class="text-white block mb-1"
-                        >Lo que dicen los datos</strong
-                    >
+                    <span class="font-mono text-[#c5a059] block mb-1">
+                        LÁMINA 03
+                    </span>
+                    <strong class="text-white block mb-1">
+                        Lo que dicen los datos
+                    </strong>
                     <p class="text-[#eae6dc]/60">
                         6 hallazgos en lenguaje natural: mejor día, alertas y
                         cross-selling.
@@ -2128,12 +2415,12 @@
                 <div
                     class="bg-[#11231a] p-4 rounded-xl border border-[#c5a059]/20"
                 >
-                    <span class="font-mono text-[#c5a059] block mb-1"
-                        >LÁMINA 04</span
-                    >
-                    <strong class="text-white block mb-1"
-                        >Productos Estrella</strong
-                    >
+                    <span class="font-mono text-[#c5a059] block mb-1">
+                        LÁMINA 04
+                    </span>
+                    <strong class="text-white block mb-1">
+                        Productos Estrella
+                    </strong>
                     <p class="text-[#eae6dc]/60">
                         Barras horizontales de los 6 servicios principales y su
                         % del total.
@@ -2142,12 +2429,12 @@
                 <div
                     class="bg-[#11231a] p-4 rounded-xl border border-[#c5a059]/20"
                 >
-                    <span class="font-mono text-[#c5a059] block mb-1"
-                        >LÁMINA 05</span
-                    >
-                    <strong class="text-white block mb-1"
-                        >Inventario Bajo Control</strong
-                    >
+                    <span class="font-mono text-[#c5a059] block mb-1">
+                        LÁMINA 05
+                    </span>
+                    <strong class="text-white block mb-1">
+                        Inventario Bajo Control
+                    </strong>
                     <p class="text-[#eae6dc]/60">
                         Monitoreo de suministros y valores forenses con días de
                         cobertura restante.
@@ -2161,16 +2448,150 @@
                 <span>Atajos de teclado:</span>
                 <span
                     class="bg-white/10 px-2 py-0.5 rounded font-mono text-white"
-                    >← / → Cambiar lámina</span
                 >
+                    ← / → Cambiar lámina
+                </span>
                 <span
                     class="bg-white/10 px-2 py-0.5 rounded font-mono text-white"
-                    >Espacio Pausar / Reanudar</span
                 >
+                    Espacio Pausar / Reanudar
+                </span>
                 <span
                     class="bg-white/10 px-2 py-0.5 rounded font-mono text-white"
-                    >Esc Salir</span
                 >
+                    Esc Salir
+                </span>
+            </div>
+        </div>
+    {/if}
+
+    {#if firmaModulosModal}
+        <div
+            class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+        >
+            <div
+                class="bg-white border border-outline-variant rounded-2xl max-w-xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+            >
+                <div
+                    class="px-6 py-4 border-b border-outline-variant flex items-center justify-between bg-surface-container-low"
+                >
+                    <div>
+                        <h3 class="font-bold text-base text-on-surface">
+                            Módulos de {firmaModulosModal.nombre}
+                        </h3>
+                        <p class="text-xs text-on-surface-variant font-mono">
+                            /{firmaModulosModal.slug}
+                        </p>
+                    </div>
+                    <button
+                        type="button"
+                        onclick={() => (firmaModulosModal = null)}
+                        class="p-1.5 rounded-full hover:bg-surface-container"
+                    >
+                        <span class="material-symbols-outlined">close</span>
+                    </button>
+                </div>
+
+                <div class="p-6 overflow-y-auto space-y-4">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold text-on-surface-variant">
+                            Seleccionados: {modulosEditandoFirma.length}/{MODULOS_SISTEMA.length}
+                        </span>
+                        <div class="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                onclick={() =>
+                                    (modulosEditandoFirma = [
+                                        ...DEFAULT_MODULOS_ACTIVOS,
+                                    ])}
+                                class="px-2.5 py-1 rounded-lg bg-primary/10 text-primary text-[11px] font-bold cursor-pointer"
+                            >
+                                Todos
+                            </button>
+                            <button
+                                type="button"
+                                onclick={() =>
+                                    (modulosEditandoFirma = [
+                                        ...MODULOS_ESENCIALES,
+                                    ])}
+                                class="px-2.5 py-1 rounded-lg border border-outline-variant text-[11px] font-bold cursor-pointer"
+                            >
+                                Plan Esencial
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {#each MODULOS_SISTEMA as mod}
+                            {@const activo =
+                                modulosEditandoFirma.includes(mod.id)}
+                            <button
+                                type="button"
+                                onclick={() => toggleModuloExistente(mod.id)}
+                                class="p-3 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 cursor-pointer {activo
+                                    ? 'border-primary bg-primary/5'
+                                    : 'border-outline-variant/60 opacity-65 hover:opacity-100'}"
+                            >
+                                <div
+                                    class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {activo
+                                        ? 'bg-primary text-on-primary'
+                                        : 'bg-surface-container-high text-on-surface-variant'}"
+                                >
+                                    <span
+                                        class="material-symbols-outlined text-[18px]"
+                                    >
+                                        {mod.icon}
+                                    </span>
+                                </div>
+                                <div class="min-w-0 flex-1">
+                                    <div
+                                        class="flex items-center justify-between gap-1"
+                                    >
+                                        <span class="font-bold text-xs truncate">
+                                            {mod.label}
+                                        </span>
+                                        <span
+                                            class="material-symbols-outlined text-[16px] shrink-0 {activo
+                                                ? 'text-primary'
+                                                : 'text-outline'}"
+                                        >
+                                            {activo
+                                                ? "check_circle"
+                                                : "radio_button_unchecked"}
+                                        </span>
+                                    </div>
+                                    <p
+                                        class="text-[10px] text-on-surface-variant line-clamp-1 mt-0.5"
+                                    >
+                                        {mod.descripcion}
+                                    </p>
+                                </div>
+                            </button>
+                        {/each}
+                    </div>
+                </div>
+
+                <div
+                    class="px-6 py-4 border-t border-outline-variant bg-surface-container-low flex justify-end gap-2"
+                >
+                    <button
+                        type="button"
+                        onclick={() => (firmaModulosModal = null)}
+                        class="px-4 py-2 rounded-xl border border-outline-variant text-xs font-bold hover:bg-white cursor-pointer"
+                    >
+                        Cancelar
+                    </button>
+                    <button
+                        type="button"
+                        onclick={guardarModulosExistente}
+                        disabled={isSavingModulosFirma}
+                        class="px-5 py-2 rounded-xl bg-primary text-on-primary text-xs font-bold shadow-sm hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                        {isSavingModulosFirma
+                            ? "Guardando..."
+                            : "Guardar Módulos"}
+                    </button>
+                </div>
             </div>
         </div>
     {/if}

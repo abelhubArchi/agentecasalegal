@@ -1,9 +1,11 @@
 <script>
-    import { authStore } from '$lib/stores/auth.js';
-    import { db, doc, setDoc } from '$lib/firebase/client.js';
-    import { goto } from '$app/navigation';
-    import zeusImg from '$lib/assets/zeus.jfif';
-    import freyaImg from '$lib/assets/freya.webp';
+    import { authStore } from "$lib/stores/auth.js";
+    import { db, doc, setDoc } from "$lib/firebase/client.js";
+    import { goto } from "$app/navigation";
+    import { page } from "$app/stores";
+    import { tenantPath } from "$lib/firebase/tenant.js";
+    import zeusImg from "$lib/assets/zeus.jfif";
+    import freyaImg from "$lib/assets/freya.webp";
 
     let isSaving = $state(false);
 
@@ -12,14 +14,14 @@
         isSaving = true;
 
         try {
-            const userRef = doc(db, 'users', $authStore.user.uid);
+            const userRef = doc(db, "users", $authStore.user.uid);
             await setDoc(userRef, { guide: guideName }, { merge: true });
-            
+
             // Update local store
             authStore.updateProfile({ guide: guideName });
-            
+
             // Layout will handle routing, but we can push it just in case
-            goto('/dashboard');
+            goto(tenantPath("/dashboard", $page.params.empresaSlug || null));
         } catch (error) {
             console.error("Error saving guide:", error);
             alert("Hubo un error al guardar tu selección.");
@@ -32,18 +34,28 @@
 <div class="setup-container">
     <div class="header">
         <h1>Elige a tu Guía Legal</h1>
-        <p>Selecciona el perfil que mejor se adapte a tu estilo de trabajo. Podrás cambiarlo después.</p>
+        <p>
+            Selecciona el perfil que mejor se adapte a tu estilo de trabajo.
+            Podrás cambiarlo después.
+        </p>
     </div>
 
     <div class="cards-grid">
         <!-- Zeus Card -->
-        <button class="glass-panel guide-card zeus" onclick={() => selectGuide('Zeus')} disabled={isSaving}>
+        <button
+            class="glass-panel guide-card zeus"
+            onclick={() => selectGuide("Zeus")}
+            disabled={isSaving}
+        >
             <div class="glow-bg"></div>
             <div class="image-wrapper">
                 <img src={zeusImg} alt="Zeus" />
             </div>
             <h2>Zeus</h2>
-            <p class="description">Autoridad, estrategia y visión global. Ideal para litigios complejos y dirección general.</p>
+            <p class="description">
+                Autoridad, estrategia y visión global. Ideal para litigios
+                complejos y dirección general.
+            </p>
             <div class="traits">
                 <span>Estratégico</span>
                 <span>Directo</span>
@@ -52,13 +64,20 @@
         </button>
 
         <!-- Freya Card -->
-        <button class="glass-panel guide-card freya" onclick={() => selectGuide('Freya')} disabled={isSaving}>
+        <button
+            class="glass-panel guide-card freya"
+            onclick={() => selectGuide("Freya")}
+            disabled={isSaving}
+        >
             <div class="glow-bg"></div>
             <div class="image-wrapper">
                 <img src={freyaImg} alt="Freya" />
             </div>
             <h2>Freya</h2>
-            <p class="description">Sabiduría, análisis detallado y mediación. Excelente para negociaciones y revisión de contratos.</p>
+            <p class="description">
+                Sabiduría, análisis detallado y mediación. Excelente para
+                negociaciones y revisión de contratos.
+            </p>
             <div class="traits">
                 <span>Analítica</span>
                 <span>Empática</span>
@@ -148,11 +167,19 @@
     }
 
     .zeus .glow-bg {
-        background: radial-gradient(circle at top, rgba(251, 191, 36, 0.2) 0%, transparent 70%);
+        background: radial-gradient(
+            circle at top,
+            rgba(251, 191, 36, 0.2) 0%,
+            transparent 70%
+        );
     }
 
     .freya .glow-bg {
-        background: radial-gradient(circle at top, rgba(192, 132, 252, 0.2) 0%, transparent 70%);
+        background: radial-gradient(
+            circle at top,
+            rgba(192, 132, 252, 0.2) 0%,
+            transparent 70%
+        );
     }
 
     .image-wrapper {
@@ -196,8 +223,12 @@
         margin-bottom: 1rem;
     }
 
-    .zeus h2 { color: #d97706; }
-    .freya h2 { color: #7e22ce; }
+    .zeus h2 {
+        color: #d97706;
+    }
+    .freya h2 {
+        color: #7e22ce;
+    }
 
     .description {
         position: relative;
@@ -227,8 +258,14 @@
         color: var(--text-main);
     }
 
-    .zeus:hover { border-color: #f59e0b; box-shadow: 0 8px 32px rgba(251, 191, 36, 0.15); }
-    .freya:hover { border-color: #a855f7; box-shadow: 0 8px 32px rgba(192, 132, 252, 0.15); }
+    .zeus:hover {
+        border-color: #f59e0b;
+        box-shadow: 0 8px 32px rgba(251, 191, 36, 0.15);
+    }
+    .freya:hover {
+        border-color: #a855f7;
+        box-shadow: 0 8px 32px rgba(192, 132, 252, 0.15);
+    }
 
     @keyframes fadeInDown {
         from {

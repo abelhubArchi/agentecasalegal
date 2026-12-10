@@ -13,7 +13,7 @@ export async function generarInformeGeneral(options = {}) {
 
     try {
         const doc = new jsPDF();
-        
+
         // Header
         doc.setFontSize(18);
         doc.setTextColor(40);
@@ -22,12 +22,12 @@ export async function generarInformeGeneral(options = {}) {
             title = `Informe ${nombreFirma}: ${start.toLocaleDateString('es-BO')} - ${end.toLocaleDateString('es-BO')}`;
         }
         doc.text(title, 14, 22);
-        
+
         doc.setFontSize(10);
         doc.setTextColor(100);
         const date = new Date().toLocaleString('es-BO');
         doc.text(`Generado el: ${date}`, 14, 30);
-        
+
         let startY = 40;
 
         // Fetch Data
@@ -47,7 +47,7 @@ export async function generarInformeGeneral(options = {}) {
             doc.setFontSize(14);
             doc.setTextColor(0);
             doc.text("Resumen de Clientes", 14, startY);
-            
+
             autoTable(doc, {
                 startY: startY + 5,
                 head: [['Nombre', 'Estado', 'Teléfono', 'Trámite Actual']],
@@ -77,7 +77,7 @@ export async function generarInformeGeneral(options = {}) {
             }
             doc.setFontSize(14);
             doc.text("Trámites y Procesos", 14, startY);
-            
+
             autoTable(doc, {
                 startY: startY + 5,
                 head: [['#', 'Título', 'Cliente', 'Estado', 'Monto']],
@@ -87,13 +87,13 @@ export async function generarInformeGeneral(options = {}) {
             });
             startY = (doc.lastAutoTable?.finalY || startY) + 15;
         }
-        
+
         // 3. Finanzas (Transacciones)
         const transSnap = await getDocs(query(getTenantCollection('transacciones'), orderBy('fechaHora', 'desc')));
         let transData = [];
         let totalIngresos = 0;
         let totalEgresos = 0;
-        
+
         transSnap.forEach(snap => {
             const data = snap.data();
             if (data.fechaHora) {
@@ -105,10 +105,10 @@ export async function generarInformeGeneral(options = {}) {
             const monto = parseFloat(data.monto) || 0;
             if (data.tipo === 'Ingreso') totalIngresos += monto;
             else if (data.tipo === 'Egreso') totalEgresos += monto;
-            
+
             transData.push([fecha, data.tipo || '-', data.categoria || '-', `Bs. ${monto.toLocaleString('es-BO')}`]);
         });
-        
+
         // Solo mostramos los últimos 20 para no hacer el reporte tan largo
         if (transData.length > 20) {
             transData = transData.slice(0, 20);
@@ -121,12 +121,12 @@ export async function generarInformeGeneral(options = {}) {
             }
             doc.setFontSize(14);
             doc.text("Resumen Financiero (Últimas Transacciones)", 14, startY);
-            
+
             doc.setFontSize(10);
             doc.text(`Total Ingresos (Histórico): Bs. ${totalIngresos.toLocaleString('es-BO')}`, 14, startY + 6);
             doc.text(`Total Egresos (Histórico): Bs. ${totalEgresos.toLocaleString('es-BO')}`, 14, startY + 12);
             doc.text(`Balance General: Bs. ${(totalIngresos - totalEgresos).toLocaleString('es-BO')}`, 14, startY + 18);
-            
+
             autoTable(doc, {
                 startY: startY + 22,
                 head: [['Fecha', 'Tipo', 'Categoría', 'Monto']],
@@ -173,14 +173,14 @@ export async function generarFacturaPago(pagoData) {
             });
             const canvas = document.createElement('canvas');
             // scale down the canvas
-            const scale = 20 / img.height; 
+            const scale = 20 / img.height;
             canvas.width = img.width * scale;
             canvas.height = 20;
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             const dataUrl = canvas.toDataURL('image/png');
-            
-            doc.addImage(dataUrl, 'PNG', 14, 10, canvas.width, canvas.height, '', 'FAST'); 
+
+            doc.addImage(dataUrl, 'PNG', 14, 10, canvas.width, canvas.height, '', 'FAST');
         } catch (e) {
             console.warn("Could not load logo:", e);
             doc.setFontSize(16);
@@ -197,7 +197,7 @@ export async function generarFacturaPago(pagoData) {
         doc.setTextColor(0);
         doc.setFontSize(11);
         doc.text(`Cliente: ${pagoData.clienteNombre || 'N/A'}`, 14, 65);
-        
+
         // Handle long concepts by splitting
         const splitConcepto = doc.splitTextToSize(`Concepto: ${pagoData.concepto || 'Pago de Servicios'}`, 120);
         doc.text(splitConcepto, 14, 73);
@@ -208,7 +208,7 @@ export async function generarFacturaPago(pagoData) {
         doc.setDrawColor(200);
         doc.setFillColor(245, 245, 245);
         doc.rect(14, yPosForTotal, 120, 15, 'F');
-        
+
         doc.setFontSize(14);
         doc.text(`TOTAL: Bs. ${parseFloat(pagoData.monto).toLocaleString('es-BO')}`, 20, yPosForTotal + 10);
 
@@ -478,6 +478,22 @@ export async function generarPdfCierreCaja(cierre, empresa = {}) {
     }
 }
 
+async function fetchImageAsBase64(url) {
+    if (!url) return null;
+    try {
+        const response = await fetch(url);
+        const blob = await response.blob();
+        return await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result);
+            reader.onerror = reject;
+            reader.readAsDataURL(blob);
+        });
+    } catch (e) {
+        return null;
+    }
+}
+
 /**
  * Genera el Acta Oficial de Historial Acumulado de un Empleado / Abogado
  * Detallando todos sus ingresos (incluyendo Capital) y egresos a lo largo de su trayectoria.
@@ -503,7 +519,7 @@ export async function generarActaHistorialEmpleado({
                 if (base64) {
                     doc.addImage(base64, 'PNG', 14, 10, 20, 20);
                 }
-            } catch(e) {}
+            } catch (e) { }
         }
 
         // Membrete
@@ -644,7 +660,7 @@ export async function generarActaHistorialEmpleado({
                 4: { cellWidth: 18, halign: 'center' },
                 5: { cellWidth: 30, halign: 'right', fontStyle: 'bold' }
             },
-            didParseCell: function(data) {
+            didParseCell: function (data) {
                 if (data.section === 'body') {
                     const tipo = data.row.raw[1];
                     const cat = data.row.raw[2];

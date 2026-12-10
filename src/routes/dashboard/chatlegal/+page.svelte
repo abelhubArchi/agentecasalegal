@@ -4,7 +4,9 @@
     import { authStore } from '$lib/stores/auth.js';
     import { empresaStore } from '$lib/stores/empresa.js';
     import { subscribeToEmpleados } from '$lib/firebase/empleados.js';
-    import { getActiveTenantId } from '$lib/firebase/tenant.js';
+    import { getActiveTenantId, tenantPath } from '$lib/firebase/tenant.js';
+
+    let empresaSlug = $derived($page.params.empresaSlug || null);
     import { 
         subscribeToMessages, 
         sendMessage, 
@@ -337,7 +339,7 @@
         const nombreFirma = $empresaStore?.nombre || 'Casa Legal';
         const remitente = $authStore.profile?.name || $authStore.profile?.nombre || 'Abogado de la Firma';
         const asunto = `💬 [Chat Legal] Mensaje de ${remitente} - ${nombreFirma}`;
-        const cuerpo = `Estimado/a ${colega.nombre || 'Colega'}:\n\nTe he enviado una comunicación confidencial en el módulo de Chat Legal del sistema ${nombreFirma}.\n\nPor favor ingresa al portal oficial para responder:\n${typeof window !== 'undefined' ? window.location.origin : 'https://casalegal.bo'}/dashboard/chatlegal\n\nSaludos cordiales,\n${remitente}`;
+        const cuerpo = `Estimado/a ${colega.nombre || 'Colega'}:\n\nTe he enviado una comunicación confidencial en el módulo de Chat Legal del sistema ${nombreFirma}.\n\nPor favor ingresa al portal oficial para responder:\n${typeof window !== 'undefined' ? window.location.origin : 'https://casalegal.bo'}${tenantPath('/dashboard/chatlegal', empresaSlug)}\n\nSaludos cordiales,\n${remitente}`;
         abrirEnGmail({
             to: colega.email || '',
             subject: asunto,
@@ -644,7 +646,7 @@
                                     <span>Generar Enlace Seguro Ahora</span>
                                 </button>
                                 <a 
-                                    href="/dashboard/equipo"
+                                    href={tenantPath('/dashboard/equipo', empresaSlug)}
                                     class="block text-[11px] font-bold text-[#006a39] hover:underline pt-1"
                                 >
                                     + Registrar empleados en el equipo

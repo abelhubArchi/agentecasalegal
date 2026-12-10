@@ -4,6 +4,70 @@ import { doc, getDoc, setDoc, deleteDoc, getDocs, collection, onSnapshot, server
 import { getActiveTenantId, setActiveTenantId } from '$lib/firebase/tenant.js';
 import { updateBrowserIcons } from '$lib/utils/imageOptimizer.js';
 
+export const MODULOS_SISTEMA = [
+    {
+        id: 'clientes',
+        label: 'Clientes y Recepción',
+        descripcion: 'Directorio de clientes, registro de visitas y ficha rápida',
+        icon: 'groups'
+    },
+    {
+        id: 'casos',
+        label: 'Trámites y Casos',
+        descripcion: 'Expedientes legales, avances, audiencias y seguimiento',
+        icon: 'folder_open'
+    },
+    {
+        id: 'calendario',
+        label: 'Calendario',
+        descripcion: 'Agenda de audiencias, plazos procesales y recordatorios',
+        icon: 'event'
+    },
+    {
+        id: 'equipo',
+        label: 'Equipo Legal',
+        descripcion: 'Gestión de abogados, roles y permisos del personal',
+        icon: 'badge'
+    },
+    {
+        id: 'cuentas',
+        label: 'Bóveda Financiera',
+        descripcion: 'Ingresos, egresos, capital acumulado y cierres de caja',
+        icon: 'payments'
+    },
+    {
+        id: 'documentos',
+        label: 'Documentos',
+        descripcion: 'Archivo documental y generación de informes PDF',
+        icon: 'description'
+    },
+    {
+        id: 'chatlegal',
+        label: 'Chat Legal y Enlace Seguro',
+        descripcion: 'Mensajería interna encriptada y enlaces autodestructivos',
+        icon: 'shield'
+    },
+    {
+        id: 'presentacion',
+        label: 'Modo Jefe (Presentación)',
+        descripcion: 'Presentación ejecutiva de 5 láminas en pantalla completa',
+        icon: 'co_present'
+    }
+];
+
+export const DEFAULT_MODULOS_ACTIVOS = MODULOS_SISTEMA.map(m => m.id);
+export const MODULOS_ESENCIALES = ['clientes', 'casos', 'calendario', 'cuentas'];
+
+/**
+ * Verifica si un módulo está habilitado para la firma actual.
+ * En Casa Legal Master o firmas previas sin arreglo `modulosActivos`, permite todos.
+ */
+export function isModuloHabilitadoParaEmpresa(empresa, moduloId) {
+    if (!moduloId) return true;
+    if (!empresa || !Array.isArray(empresa.modulosActivos)) return true;
+    return empresa.modulosActivos.includes(moduloId);
+}
+
 export const DEFAULT_EMPRESA = {
     id: 'casa_legal',
     slug: 'casa-legal',
@@ -112,19 +176,26 @@ function createEmpresaStore() {
         }
     }
 
-    function subscribirDoc(docRef, fallback) {
+    function getCacheKey(tenant) {
+        return tenant ? `configuracion_empresa_${tenant}` : 'configuracion_empresa_master';
+    }
+
+    function subscribirDoc(docRef, fallback, targetTenant = null) {
         if (unsubscribeFirestore) {
             unsubscribeFirestore();
             unsubscribeFirestore = null;
         }
         try {
             unsubscribeFirestore = onSnapshot(docRef, (snap) => {
+                // Si el usuario cambió de ruta mientras llegaba el snapshot, ignorar
+                if ((getActiveTenantId() || null) !== (targetTenant || null)) {
+                    return;
+                }
                 if (snap.exists()) {
                     const data = snap.data();
-                    const activeTenant = getActiveTenantId();
                     // Protección anti-contaminación: si estamos en Casa Legal (sin tenant activo)
                     // y el documento contiene datos de un clon o firma ajena, preservar Casa Legal.
-                    if (!activeTenant && data?.id && data.id !== 'casa_legal' && !data.id.startsWith('casa_')) {
+                    if (!targetTenant && data?.id && data.id !== 'casa_legal' && !data.id.startsWith('casa_')) {
                         console.warn("Registro foráneo en sistema/configuracion_firma. Protegiendo Casa Legal.");
                         set(DEFAULT_EMPRESA);
                         applyCssTheme(DEFAULT_EMPRESA);
@@ -133,9 +204,12 @@ function createEmpresaStore() {
                     const merged = { ...fallback, ...data };
                     set(merged);
                     if (typeof window !== 'undefined') {
-                        localStorage.setItem('configuracion_empresa', JSON.stringify(merged));
+                        localStorage.setItem(getCacheKey(targetTenant), JSON.stringify(merged));
                     }
                     applyCssTheme(merged);
+                } else if (!targetTenant) {
+                    set(DEFAULT_EMPRESA);
+                    applyCssTheme(DEFAULT_EMPRESA);
                 }
             }, (err) => {
                 console.warn("Error en suscripción de firma:", err);
@@ -147,33 +221,46 @@ function createEmpresaStore() {
 
     return {
         subscribe,
-        init: () => {
+        init: (explicitTenant = undefined) => {
             if (typeof window === 'undefined') return;
 
-            const activeTenant = getActiveTenantId();
+            const activeTenant = explicitTenant !== undefined ? explicitTenant : getActiveTenantId();
 
-            // 1. Cargar cache local inmediato
+            // Limpiar suscripción anterior siempre que cambie de tenant
+            if (unsubscribeFirestore) {
+                unsubscribeFirestore();
+                unsubscribeFirestore = null;
+            }
+
+            // 1. Cargar cache local aislado por tenant
+            let loadedFromCache = false;
             try {
-                const cached = localStorage.getItem('configuracion_empresa');
+                const cached = localStorage.getItem(getCacheKey(activeTenant));
                 if (cached) {
                     const parsed = JSON.parse(cached);
-                    // Si el cache coincide con el inquilino activo o ambos son Casa Legal
-                    if ((!activeTenant && !parsed.slug) || (activeTenant && parsed.slug === activeTenant)) {
+                    if ((!activeTenant && (!parsed.slug || parsed.slug === 'casa-legal')) || (activeTenant && parsed.slug === activeTenant)) {
                         set(parsed);
                         applyCssTheme(parsed);
+                        loadedFromCache = true;
                     }
                 }
             } catch (e) {
                 console.warn("No se pudo leer cache de empresa", e);
             }
 
-            // 2. Suscribirse a Firestore según el tenant activo
+            if (!loadedFromCache) {
+                const base = activeTenant ? { ...DEFAULT_EMPRESA, slug: activeTenant, id: activeTenant, nombre: activeTenant.toUpperCase() } : DEFAULT_EMPRESA;
+                set(base);
+                applyCssTheme(base);
+            }
+
+            // 2. Suscribirse a Firestore según el tenant activo de la URL
             if (activeTenant) {
                 const docRef = doc(db, 'firmas_duplicadas', activeTenant);
-                subscribirDoc(docRef, { ...DEFAULT_EMPRESA, slug: activeTenant, id: activeTenant });
+                subscribirDoc(docRef, { ...DEFAULT_EMPRESA, slug: activeTenant, id: activeTenant }, activeTenant);
             } else {
                 const docRef = doc(db, 'sistema', 'configuracion_firma');
-                subscribirDoc(docRef, DEFAULT_EMPRESA);
+                subscribirDoc(docRef, DEFAULT_EMPRESA, null);
             }
         },
 
@@ -213,6 +300,9 @@ function createEmpresaStore() {
                 nit: firmaData.nit || '',
                 registroNotarial: firmaData.registroNotarial || '',
                 piePagina: `Portal oficial de ${firmaData.nombre}. Todos los derechos reservados.`,
+                modulosActivos: Array.isArray(firmaData.modulosActivos)
+                    ? Array.from(new Set(firmaData.modulosActivos))
+                    : [...DEFAULT_MODULOS_ACTIVOS],
                 estado: 'Activa',
                 fechaCreacion: new Date().toISOString(),
                 administradorGeneral: {
@@ -340,8 +430,7 @@ function createEmpresaStore() {
             setActiveTenantId(null);
             if (typeof window !== 'undefined') {
                 localStorage.removeItem('current_tenant_slug');
-                localStorage.removeItem('configuracion_empresa');
-                window.location.reload();
+                window.location.href = '/';
             }
         },
 
@@ -354,6 +443,7 @@ function createEmpresaStore() {
             if (typeof window !== 'undefined') {
                 localStorage.removeItem('current_tenant_slug');
                 localStorage.removeItem('configuracion_empresa');
+                localStorage.setItem('configuracion_empresa_master', JSON.stringify(DEFAULT_EMPRESA));
             }
             try {
                 const docRef = doc(db, 'sistema', 'configuracion_firma');
@@ -385,6 +475,24 @@ function createEmpresaStore() {
         },
 
         /**
+         * Actualiza los módulos habilitados de una firma duplicada existente
+         */
+        actualizarModulosFirma: async (slug, modulosActivos) => {
+            if (!slug) return { success: false };
+            const listaLimpia = Array.isArray(modulosActivos)
+                ? Array.from(new Set(modulosActivos))
+                : [...DEFAULT_MODULOS_ACTIVOS];
+            try {
+                const docRef = doc(db, 'firmas_duplicadas', slug);
+                await setDoc(docRef, { modulosActivos: listaLimpia }, { merge: true });
+                return { success: true, modulosActivos: listaLimpia };
+            } catch (err) {
+                console.error("Error actualizando módulos de la firma:", err);
+                return { success: false, error: err.message };
+            }
+        },
+
+        /**
          * Elimina una firma duplicada
          */
         eliminarFirmaDuplicada: async (slug) => {
@@ -408,7 +516,7 @@ function createEmpresaStore() {
             const merged = { ...DEFAULT_EMPRESA, ...nuevaConfig };
             set(merged);
             if (typeof window !== 'undefined') {
-                localStorage.setItem('configuracion_empresa', JSON.stringify(merged));
+                localStorage.setItem(getCacheKey(activeTenant), JSON.stringify(merged));
                 applyCssTheme(merged);
             }
             try {

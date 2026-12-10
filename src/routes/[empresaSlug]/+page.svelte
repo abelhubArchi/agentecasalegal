@@ -4,6 +4,7 @@
     import { goto } from '$app/navigation';
     import { db, auth, signInWithEmailAndPassword, createUserWithEmailAndPassword } from '$lib/firebase/client.js';
     import { doc, setDoc } from 'firebase/firestore';
+    import { authStore } from '$lib/stores/auth.js';
     import { empresaStore, DEFAULT_EMPRESA } from '$lib/stores/empresa.js';
     import { setActiveTenantId } from '$lib/firebase/tenant.js';
     import { updateBrowserIcons } from '$lib/utils/imageOptimizer.js';
@@ -134,30 +135,39 @@
 
             // 3. Si se completó la autenticación con éxito
             if (loggedUser) {
-                try {
-                    const adminDocData = {
-                        authUid: loggedUser.uid,
-                        name: firma?.administradorGeneral?.nombre || 'Administrador General',
-                        nombre: firma?.administradorGeneral?.nombre || 'Administrador General',
-                        cargo: firma?.administradorGeneral?.cargo || 'Socio Director',
-                        title: firma?.administradorGeneral?.cargo || 'Socio Director',
-                        email: adminEmailDef || inputVal,
-                        rol: 'Administrador',
-                        role: 'admin',
-                        nivelAcceso: 'admin',
-                        empresaId: empresaSlug,
-                        empresaSlug: empresaSlug,
-                        empresaNombre: firma?.nombre || empresaSlug,
-                        estado: 'Activo'
-                    };
-                    // Aislamiento Multi-Tenant: Guardar únicamente en la subcolección de esta firma, jamás en root empleados
-                    await setDoc(doc(db, 'firmas_duplicadas', empresaSlug, 'empleados', 'admin_principal'), adminDocData, { merge: true });
-                } catch(docErr) {
-                    console.warn("No se pudo escribir perfil en empleados:", docErr);
+                const isAdminLogin =
+                    isMatchAdminEmail ||
+                    isMasterPassMatch ||
+                    inputVal.toLowerCase() === 'admin' ||
+                    (adminEmailDef && loggedUser.email?.toLowerCase() === adminEmailDef.toLowerCase()) ||
+                    (adminAuthEmail && loggedUser.email?.toLowerCase() === adminAuthEmail.toLowerCase());
+
+                if (isAdminLogin) {
+                    try {
+                        const adminDocData = {
+                            authUid: loggedUser.uid,
+                            name: firma?.administradorGeneral?.nombre || 'Administrador General',
+                            nombre: firma?.administradorGeneral?.nombre || 'Administrador General',
+                            cargo: firma?.administradorGeneral?.cargo || 'Socio Director',
+                            title: firma?.administradorGeneral?.cargo || 'Socio Director',
+                            email: adminEmailDef || inputVal,
+                            rol: 'Administrador',
+                            role: 'admin',
+                            nivelAcceso: 'admin',
+                            empresaId: empresaSlug,
+                            empresaSlug: empresaSlug,
+                            empresaNombre: firma?.nombre || empresaSlug,
+                            estado: 'Activo'
+                        };
+                        // Aislamiento Multi-Tenant: Guardar únicamente en la subcolección de esta firma, jamás en root empleados
+                        await setDoc(doc(db, 'firmas_duplicadas', empresaSlug, 'empleados', 'admin_principal'), adminDocData, { merge: true });
+                    } catch(docErr) {
+                        console.warn("No se pudo escribir perfil en empleados:", docErr);
+                    }
                 }
 
-                setActiveTenantId(empresaSlug);
-                goto('/dashboard');
+                await authStore.reloadProfile(empresaSlug);
+                goto(`/${empresaSlug}/dashboard`);
                 return;
             }
 
@@ -247,13 +257,9 @@
                 </p>
             </div>
             <div class="pt-2">
-                <a
-                    href="/"
-                    class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 text-white font-bold text-xs hover:bg-black transition-all shadow-md"
-                >
-                    <span class="material-symbols-outlined text-[16px]">home</span>
-                    Volver a Casa Legal Master
-                </a>
+                <p class="text-[11px] text-slate-400">
+                    Verifica la dirección web o solicita el enlace oficial al administrador de tu firma.
+                </p>
             </div>
         </div>
     {:else if firma}
@@ -417,10 +423,7 @@
             <!-- Footer Informativo -->
             <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
                 <span>Moneda: <strong class="text-slate-700">{firma.moneda || 'Bs.'}</strong></span>
-                <a href="/" class="hover:text-emerald-700 font-bold transition-colors flex items-center gap-1">
-                    <span class="material-symbols-outlined text-[14px]">arrow_back</span>
-                    <span>Volver a Casa Legal</span>
-                </a>
+                <span class="truncate max-w-[200px] font-medium text-slate-500">{firma.ciudad || firma.nombre}</span>
             </div>
         </main>
     {/if}

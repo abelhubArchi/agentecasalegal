@@ -1,15 +1,15 @@
 import { db } from './client.js';
 import { getDoc } from 'firebase/firestore';
-import { 
-    collection, 
-    addDoc, 
-    updateDoc, 
-    deleteDoc, 
-    doc, 
-    onSnapshot, 
-    query, 
-    where, 
-    orderBy, 
+import {
+    collection,
+    addDoc,
+    updateDoc,
+    deleteDoc,
+    doc,
+    onSnapshot,
+    query,
+    where,
+    orderBy,
     serverTimestamp,
     arrayUnion,
     getCountFromServer,
@@ -56,7 +56,7 @@ export async function addCaso(casoData) {
                 creadoPor: casoData.creadoPor || 'Sistema'
             });
         }
-        
+
         // Auto-create a calendar event for the deadline (fechaLimite)
         if (casoData.fechaLimite) {
             const fechaValida = casoData.fechaLimite.includes('T') ? casoData.fechaLimite : `${casoData.fechaLimite}T12:00:00`;
@@ -72,24 +72,24 @@ export async function addCaso(casoData) {
                 casoId: docRef.id // Link event to case
             });
         }
-        
+
         await registrarActividad(
             'Trámites',
             'Nuevo Trámite',
             `Se inició el trámite/caso: ${casoData.titulo} para el cliente ${casoData.clienteNombre} (${numeroIdentificador})`,
             casoData.creadoPor || casoData.abogadoEncargado || 'Sistema'
         );
-        
+
         // Update client status
         if (casoData.clienteId) {
-            await updateCliente(casoData.clienteId, { 
-                estado: 'En Trámite', 
+            await updateCliente(casoData.clienteId, {
+                estado: 'En Trámite',
                 tramiteActual: docRef.id,
                 tramiteFase: casoData.estado || 'Pendiente Docs',
                 tramiteTitulo: casoData.titulo
             });
         }
-        
+
         return { success: true, id: docRef.id };
     } catch (error) {
         console.error("Error al añadir caso:", error);
@@ -102,7 +102,7 @@ export async function addCaso(casoData) {
  */
 export function subscribeToCasos(callback) {
     const qAll = query(getTenantCollection(CASOS_COLLECTION), orderBy('fechaCreacion', 'desc'));
-    
+
     return onSnapshot(qAll, (snapshot) => {
         const casos = [];
         snapshot.forEach((doc) => {
@@ -124,7 +124,7 @@ export async function updateCaso(id, newData) {
     try {
         const docRef = getTenantDoc(CASOS_COLLECTION, id);
         await updateDoc(docRef, newData);
-        
+
         if (newData.estado) {
             await registrarActividad(
                 'Trámites',
@@ -132,14 +132,14 @@ export async function updateCaso(id, newData) {
                 `Un trámite cambió su estado a: ${newData.estado}`,
                 'Sistema'
             );
-            
+
             // Sync status to the client document
             const docSnap = await getDoc(docRef);
             if (docSnap.exists() && docSnap.data().clienteId) {
                 await updateCliente(docSnap.data().clienteId, { tramiteFase: newData.estado });
             }
         }
-        
+
         return { success: true };
     } catch (error) {
         console.error("Error al actualizar caso:", error);
@@ -153,7 +153,7 @@ export async function updateCaso(id, newData) {
 export async function registrarAvance(casoId, avanceData, programarEvento = null) {
     try {
         const docRef = getTenantDoc(CASOS_COLLECTION, casoId);
-        
+
         const nuevoAvance = {
             id: Date.now().toString(),
             fecha: new Date().toISOString(),
@@ -181,7 +181,7 @@ export async function registrarAvance(casoId, avanceData, programarEvento = null
                 casoId: casoId // Link event to case
             });
         }
-        
+
         await registrarActividad(
             'Trámites',
             'Nuevo Avance',
@@ -216,24 +216,24 @@ export async function archivarCaso(id, motivo = 'Archivado') {
     try {
         const docRef = getTenantDoc(CASOS_COLLECTION, id);
         await updateDoc(docRef, { archivado: true });
-        
+
         await registrarActividad(
             'Trámites',
             'Trámite Archivado',
             `Un trámite fue archivado: ${motivo}`,
             'Sistema'
         );
-        
+
         const docSnap = await getDoc(docRef);
         if (docSnap.exists() && docSnap.data().clienteId) {
-            await updateCliente(docSnap.data().clienteId, { 
+            await updateCliente(docSnap.data().clienteId, {
                 estado: 'Activo',
                 tramiteActual: null,
                 tramiteFase: null,
                 tramiteTitulo: null
             });
         }
-        
+
         return { success: true };
     } catch (error) {
         console.error("Error al archivar caso:", error);
@@ -246,7 +246,7 @@ export async function archivarCaso(id, motivo = 'Archivado') {
  */
 export function subscribeToCasosArchivados(callback) {
     const qAll = query(getTenantCollection(CASOS_COLLECTION), orderBy('fechaCreacion', 'desc'));
-    
+
     return onSnapshot(qAll, (snapshot) => {
         const archivados = [];
         snapshot.forEach((doc) => {
@@ -286,7 +286,7 @@ export async function archivarCasosFinalizadosPorFecha(fechaCorte = new Date(), 
                 }
 
                 let fechaCaso = data.fechaCreacion?.toDate ? data.fechaCreacion.toDate() : (data.fechaCreacion ? new Date(data.fechaCreacion) : new Date(0));
-                
+
                 if (fechaCaso <= dateObj || isNaN(dateObj.getTime())) {
                     await updateDoc(docSnap.ref, {
                         archivado: true,

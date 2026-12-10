@@ -5,14 +5,29 @@
     import logo from '$lib/assets/logo.webp';
     import { sidebarOpen } from '$lib/stores/ui.js';
     import { authStore } from '$lib/stores/auth.js';
-    import { empresaStore, PRESETS_FIRMAS, generarSlugFirma } from '$lib/stores/empresa.js';
+    import {
+        empresaStore,
+        PRESETS_FIRMAS,
+        MODULOS_SISTEMA,
+        DEFAULT_MODULOS_ACTIVOS,
+        MODULOS_ESENCIALES,
+        isModuloHabilitadoParaEmpresa,
+        generarSlugFirma
+    } from '$lib/stores/empresa.js';
     import { optimizeAndUploadLogo } from '$lib/utils/imageOptimizer.js';
-    import { getActiveTenantId } from '$lib/firebase/tenant.js';
+    import { getActiveTenantId, tenantPath, stripTenantPrefix } from '$lib/firebase/tenant.js';
 
     // Get current path to highlight active link
+    let empresaSlug = $derived($page.params.empresaSlug || null);
     let currentPath = $derived($page.url.pathname);
+    let localPath = $derived(stripTenantPrefix(currentPath, empresaSlug));
 
-    let isAdmin = $derived($authStore.profile?.role === 'admin' || $authStore.profile?.nivelAcceso === 'admin' || $authStore.profile?.rol === 'Administrador');
+    let isAdmin = $derived(
+        $authStore.profile?.role === 'admin' ||
+        $authStore.profile?.nivelAcceso === 'admin' ||
+        $authStore.profile?.rol === 'Administrador' ||
+        ($authStore.profile && !$authStore.profile.rol && !$authStore.profile.nivelAcceso && !$authStore.profile.role)
+    );
     let modulos = $derived($authStore.profile?.modulosAccesibles || []);
 
     // Estado Modal Duplicar App
@@ -40,8 +55,18 @@
         colorSidebar: $empresaStore?.colorSidebar || '#1a1d1e',
         telefono: $empresaStore?.telefono || '+591 70000000',
         email: $empresaStore?.email || 'contacto@firma.com',
-        ciudad: $empresaStore?.ciudad || 'Santa Cruz, Bolivia'
+        ciudad: $empresaStore?.ciudad || 'Santa Cruz, Bolivia',
+        modulosActivos: [...DEFAULT_MODULOS_ACTIVOS]
     });
+
+    function toggleModuloCopia(modId) {
+        const list = Array.isArray(copiaFirma.modulosActivos) ? copiaFirma.modulosActivos : [];
+        if (list.includes(modId)) {
+            copiaFirma.modulosActivos = list.filter(id => id !== modId);
+        } else {
+            copiaFirma.modulosActivos = [...list, modId];
+        }
+    }
 
     // Formulario del Administrador General de la Nueva Firma
     let adminData = $state({
@@ -168,15 +193,16 @@
     }
 
     function canAccess(modulo) {
+        if (!isModuloHabilitadoParaEmpresa($empresaStore, modulo)) return false;
         if (isAdmin) return true;
         return modulos.includes(modulo);
     }
 
     function isActive(path, exact = false) {
         if (exact) {
-            return currentPath === path;
+            return localPath === path;
         }
-        return currentPath.startsWith(path) && currentPath !== '/dashboard';
+        return localPath.startsWith(path) && localPath !== '/dashboard';
     }
 
     $effect(() => {
@@ -198,9 +224,10 @@
 
     {#if isAdmin}
         <div class="px-md mb-md space-y-2">
+            {#if isModuloHabilitadoParaEmpresa($empresaStore, 'presentacion')}
             <!-- Acceso directo al Modo Jefe (Presentación Ejecutiva) - Exclusivo Administradores -->
             <a 
-                href="/presentacion" 
+                href={tenantPath('/presentacion', empresaSlug)} 
                 class="w-full flex items-center justify-between px-md py-2 rounded-xl border border-[#c5a059]/50 bg-gradient-to-r from-[#c5a059]/20 to-transparent text-[#ffe08e] hover:bg-[#c5a059]/30 transition-all font-bold text-label-sm group shadow-sm"
                 title="Presentación a pantalla completa para reuniones con clientes y socios"
             >
@@ -210,9 +237,10 @@
                 </span>
                 <span class="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#c5a059] text-[#0c1a14] font-mono font-bold">5 LÁMINAS</span>
             </a>
+            {/if}
 
             <!-- Botón Duplicar App - Exclusivo Casa Legal Base Domain y Admin -->
-            {#if !getActiveTenantId()}
+            {#if !empresaSlug}
                 <button 
                     type="button"
                     onclick={() => {
@@ -229,7 +257,8 @@
                             colorSidebar: '#0b1622',
                             telefono: '+591 70000000',
                             email: '',
-                            ciudad: 'Santa Cruz, Bolivia'
+                            ciudad: 'Santa Cruz, Bolivia',
+                            modulosActivos: [...DEFAULT_MODULOS_ACTIVOS]
                         };
                         adminData = {
                             nombre: '',
@@ -238,6 +267,7 @@
                             password: '',
                             telefono: ''
                         };
+                        pasoDuplicacion = 'formulario';
                         generarPasswordSegura();
                         isDuplicarModalOpen = true;
                     }}
@@ -252,77 +282,63 @@
                         Vender
                     </span>
                 </button>
-            {:else}
-                <!-- Indicador y botón para volver a Casa Legal si se está visualizando un clon -->
-                <button 
-                    type="button"
-                    onclick={() => empresaStore.restaurarCasaLegal()}
-                    class="w-full bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/30 font-bold py-2 px-3 rounded-xl flex items-center justify-between text-xs transition-all shadow-sm cursor-pointer"
-                    title="Volver al portal maestro Casa Legal"
-                >
-                    <span class="flex items-center gap-1.5">
-                        <span class="material-symbols-outlined text-[18px] text-amber-300">home</span>
-                        <span>Volver a Casa Legal</span>
-                    </span>
-                    <span class="text-[9px] uppercase px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-200 font-mono font-bold">
-                        MASTER
-                    </span>
-                </button>
             {/if}
         </div>
     {/if}
 
     <nav class="flex-1 overflow-y-auto px-md space-y-xs custom-scrollbar">
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {currentPath === '/dashboard' ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {localPath === '/dashboard' ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard', empresaSlug)}>
             <span class="material-symbols-outlined">dashboard</span>
             Dashboard
         </a>
         {#if canAccess('clientes')}
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/clientes') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard/clientes">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/clientes') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard/clientes', empresaSlug)}>
             <span class="material-symbols-outlined">groups</span>
             Clientes
         </a>
         {/if}
         {#if canAccess('casos')}
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/casos') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard/casos">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/casos') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard/casos', empresaSlug)}>
             <span class="material-symbols-outlined">folder_open</span>
             Trámites y Casos
         </a>
         {/if}
         {#if canAccess('calendario')}
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/calendario') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard/calendario">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/calendario') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard/calendario', empresaSlug)}>
             <span class="material-symbols-outlined">event</span>
             Calendario
         </a>
         {/if}
-        {#if isAdmin}
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/equipo') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard/equipo">
+        {#if isAdmin && isModuloHabilitadoParaEmpresa($empresaStore, 'equipo')}
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/equipo') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard/equipo', empresaSlug)}>
             <span class="material-symbols-outlined">badge</span>
             Equipo Legal
         </a>
         {/if}
         {#if canAccess('cuentas')}
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/cuentas') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard/cuentas">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/cuentas') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard/cuentas', empresaSlug)}>
             <span class="material-symbols-outlined">payments</span>
             Bóveda (Flujo)
         </a>
         {/if}
         {#if canAccess('documentos')}
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/documentos') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard/documentos">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/documentos') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard/documentos', empresaSlug)}>
             <span class="material-symbols-outlined">description</span>
             Documentos
         </a>
         {/if}
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/chatlegal') || isActive('/dashboard/chatflau') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard/chatlegal">
+        {#if isModuloHabilitadoParaEmpresa($empresaStore, 'chatlegal')}
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/chatlegal') || isActive('/dashboard/chatflau') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard/chatlegal', empresaSlug)}>
             <span class="material-symbols-outlined {isActive('/dashboard/chatlegal') || isActive('/dashboard/chatflau') ? 'text-secondary-fixed' : ''}">shield</span>
             <span class="truncate">Chat Legal</span>
             <span class="ml-auto text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-secondary/15 text-secondary-fixed border border-secondary/30">SECRETO</span>
         </a>
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md text-amber-300 hover:text-amber-200 hover:bg-amber-400/10 border border-amber-400/20 bg-amber-400/5 mt-1" href="/dashboard/chatlegal?tab=deaddrop">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md text-amber-300 hover:text-amber-200 hover:bg-amber-400/10 border border-amber-400/20 bg-amber-400/5 mt-1" href={tenantPath('/dashboard/chatlegal?tab=deaddrop', empresaSlug)}>
             <span class="material-symbols-outlined text-amber-400">local_fire_department</span>
             <span class="truncate font-bold">Crear Enlace Seguro</span>
             <span class="ml-auto text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/30">3s-60s</span>
         </a>
+        {/if}
     </nav>
     
     <div class="mt-auto px-md pt-lg border-t border-surface-container-highest/10 space-y-xs">
@@ -336,11 +352,11 @@
             Instalar App Web
         </button>
 
-        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/settings') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href="/dashboard/settings">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg transition-all font-label-md text-label-md {isActive('/dashboard/settings') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'}" href={tenantPath('/dashboard/settings', empresaSlug)}>
             <span class="material-symbols-outlined">settings</span>
             Configuración
         </a>
-        <a class="flex items-center gap-md px-md py-sm rounded-lg {isActive('/dashboard/soporte') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'} transition-all font-label-md text-label-md" href="/dashboard/soporte">
+        <a class="flex items-center gap-md px-md py-sm rounded-lg {isActive('/dashboard/soporte') ? 'border-l-4 border-secondary text-secondary-fixed bg-surface-container-highest/10 font-bold' : 'text-tertiary-fixed-dim hover:text-secondary-fixed hover:bg-surface-container-highest/5'} transition-all font-label-md text-label-md" href={tenantPath('/dashboard/soporte', empresaSlug)}>
             <span class="material-symbols-outlined">help</span>
             Soporte
         </a>
@@ -588,6 +604,68 @@
                         </div>
                     </div>
 
+                    <!-- 2B. Módulos Habilitados para el Cliente -->
+                    <div class="bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm space-y-3">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div>
+                                <span class="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
+                                    <span class="material-symbols-outlined text-[18px]">view_module</span>
+                                    Módulos Incluidos para este Cliente ({copiaFirma.modulosActivos.length}/{MODULOS_SISTEMA.length})
+                                </span>
+                                <p class="text-[11px] text-on-surface-variant mt-0.5">
+                                    Elige qué módulos tendrá disponibles esta firma (Dashboard, Configuración y Soporte siempre incluidos).
+                                </p>
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                <button
+                                    type="button"
+                                    onclick={() => (copiaFirma.modulosActivos = [...DEFAULT_MODULOS_ACTIVOS])}
+                                    class="px-2.5 py-1 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                    Todos
+                                </button>
+                                <button
+                                    type="button"
+                                    onclick={() => (copiaFirma.modulosActivos = [...MODULOS_ESENCIALES])}
+                                    class="px-2.5 py-1 rounded-lg bg-surface-container-high hover:bg-surface-container-highest text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                    Plan Esencial
+                                </button>
+                                <button
+                                    type="button"
+                                    onclick={() => (copiaFirma.modulosActivos = [])}
+                                    class="px-2.5 py-1 rounded-lg border border-outline-variant hover:bg-surface text-[10px] font-bold transition-colors cursor-pointer"
+                                >
+                                    Solo Base
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {#each MODULOS_SISTEMA as mod}
+                                {@const seleccionado = copiaFirma.modulosActivos.includes(mod.id)}
+                                <button
+                                    type="button"
+                                    onclick={() => toggleModuloCopia(mod.id)}
+                                    class="p-2.5 rounded-xl border-2 text-left transition-all flex items-start gap-2.5 cursor-pointer {seleccionado ? 'border-primary bg-primary/5 shadow-2xs' : 'border-outline-variant/60 bg-surface opacity-70 hover:opacity-100'}"
+                                >
+                                    <div class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {seleccionado ? 'bg-primary text-on-primary' : 'bg-surface-container-high text-on-surface-variant'}">
+                                        <span class="material-symbols-outlined text-[18px]">{mod.icon}</span>
+                                    </div>
+                                    <div class="min-w-0 flex-1">
+                                        <div class="flex items-center justify-between gap-1">
+                                            <span class="font-bold text-xs text-on-surface truncate">{mod.label}</span>
+                                            <span class="material-symbols-outlined text-[16px] shrink-0 {seleccionado ? 'text-primary' : 'text-outline'}">
+                                                {seleccionado ? 'check_circle' : 'radio_button_unchecked'}
+                                            </span>
+                                        </div>
+                                        <p class="text-[10px] text-on-surface-variant line-clamp-1 mt-0.5">{mod.descripcion}</p>
+                                    </div>
+                                </button>
+                            {/each}
+                        </div>
+                    </div>
+
                     <!-- 3. Formulario del Administrador General -->
                     <div class="bg-surface-container-lowest border border-primary/30 rounded-2xl p-5 shadow-sm space-y-4 ring-1 ring-primary/20">
                         <div class="flex items-center justify-between">
@@ -721,8 +799,12 @@
                                 </div>
                                 <div class="mt-4 space-y-1">
                                     <div class="text-[10px] px-2 py-1 rounded font-bold" style="background-color: {copiaFirma.colorPrimario}">Dashboard</div>
-                                    <div class="text-[10px] px-2 py-1 rounded text-white/60">Trámites y Casos</div>
-                                    <div class="text-[10px] px-2 py-1 rounded text-white/60">Bóveda de Caja</div>
+                                    {#each MODULOS_SISTEMA.filter(m => copiaFirma.modulosActivos.includes(m.id)).slice(0, 5) as modPreview}
+                                        <div class="text-[10px] px-2 py-1 rounded text-white/75 truncate">{modPreview.label}</div>
+                                    {/each}
+                                    {#if copiaFirma.modulosActivos.length > 5}
+                                        <div class="text-[9px] px-2 text-white/50 font-mono">+{copiaFirma.modulosActivos.length - 5} más</div>
+                                    {/if}
                                 </div>
                             </div>
 
@@ -903,7 +985,7 @@
                     type="button"
                     onclick={() => {
                         isDuplicarModalOpen = false;
-                        goto('/dashboard/settings?tab=duplicar');
+                        goto(tenantPath('/dashboard/settings?tab=duplicar', empresaSlug));
                     }}
                     class="text-xs font-bold text-primary hover:underline flex items-center gap-1.5"
                 >

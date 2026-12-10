@@ -1,14 +1,14 @@
 import { db } from '$lib/firebase/client.js';
-import { getTenantCollection, getTenantDoc } from '$lib/firebase/tenant.js';
-import { 
-    collection, 
-    addDoc, 
-    updateDoc, 
-    doc, 
-    query, 
-    where, 
-    onSnapshot, 
-    serverTimestamp 
+import { getActiveTenantId, getTenantCollection, getTenantDoc, tenantPath } from '$lib/firebase/tenant.js';
+import {
+    collection,
+    addDoc,
+    updateDoc,
+    doc,
+    query,
+    where,
+    onSnapshot,
+    serverTimestamp
 } from 'firebase/firestore';
 
 const NOTIFICACIONES_COLLECTION = 'notificaciones_sistema';
@@ -75,7 +75,7 @@ export async function registrarNotificacionEnSistema({
                     body: mensaje,
                     icon: '/legal.png'
                 });
-            } catch (e) {}
+            } catch (e) { }
         }
 
         return { success: true, id: docRef.id };
@@ -172,7 +172,7 @@ export async function notificarNuevoMensajeChat({
                     "${previewTexto}"
                 </blockquote>
                 <p style="margin-top: 25px;">
-                    <a href="${typeof window !== 'undefined' ? window.location.origin : 'https://casalegal.bo'}/dashboard/chatlegal" style="background-color: #006a39; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; display: inline-block;">
+                    <a href="${typeof window !== 'undefined' ? window.location.origin : 'https://casalegal.bo'}${tenantPath('/dashboard/chatlegal', getActiveTenantId())}" style="background-color: #006a39; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; display: inline-block;">
                         Abrir Chat Legal
                     </a>
                 </p>
@@ -235,7 +235,7 @@ export async function notificarEventoCalendario({
                     ${notas ? `<p style="margin: 5px 0;"><strong>Detalles:</strong> ${notas}</p>` : ''}
                 </div>
                 <p style="margin-top: 25px;">
-                    <a href="${typeof window !== 'undefined' ? window.location.origin : 'https://casalegal.bo'}/dashboard/calendario" style="background-color: #006a39; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; display: inline-block;">
+                    <a href="${typeof window !== 'undefined' ? window.location.origin : 'https://casalegal.bo'}${tenantPath('/dashboard/calendario', getActiveTenantId())}" style="background-color: #006a39; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; display: inline-block;">
                         Ver en Calendario
                     </a>
                 </p>
@@ -294,7 +294,7 @@ export async function notificarNuevoIngresoFinanciero({
                 <p style="margin: 5px 0; font-size: 12px; color: #64748b;">Fecha: ${new Date().toLocaleString('es-BO')}</p>
             </div>
             <p style="margin-top: 25px;">
-                <a href="${typeof window !== 'undefined' ? window.location.origin : 'https://casalegal.bo'}/dashboard/cuentas" style="background-color: #006a39; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; display: inline-block;">
+                <a href="${typeof window !== 'undefined' ? window.location.origin : 'https://casalegal.bo'}${tenantPath('/dashboard/cuentas', getActiveTenantId())}" style="background-color: #006a39; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 8px; font-weight: bold; display: inline-block;">
                     Ver Bóveda Financiera
                 </a>
             </p>
@@ -450,7 +450,7 @@ export async function solicitarPermisoPush() {
  * Escucha las notificaciones del usuario en tiempo real
  */
 export function subscribeToNotificaciones(userId, userEmail, callback) {
-    if (!userId && !userEmail) return () => {};
+    if (!userId && !userEmail) return () => { };
 
     const q = query(
         getTenantCollection(NOTIFICACIONES_COLLECTION)
@@ -458,9 +458,9 @@ export function subscribeToNotificaciones(userId, userEmail, callback) {
 
     return onSnapshot(q, (snapshot) => {
         const notifs = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        const mias = notifs.filter(n => 
-            n.destinatarioUid === userId || 
-            n.destinatarioUid === 'todos' || 
+        const mias = notifs.filter(n =>
+            n.destinatarioUid === userId ||
+            n.destinatarioUid === 'todos' ||
             (userEmail && n.destinatarioEmail === userEmail) ||
             (n.destinatarioUid === 'admin' && userId === 'admin')
         ).sort((a, b) => {
